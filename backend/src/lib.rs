@@ -2,6 +2,7 @@ pub mod config;
 pub mod doc;
 pub mod drafts;
 pub mod errors;
+pub mod fields;
 #[cfg(test)]
 mod golden;
 pub mod guard;
@@ -91,11 +92,16 @@ pub fn check_token_auth(
 
 /// Registers all `/api/*` routes. Used by both web and desktop server configs and by integration tests.
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
-    // Body errors (malformed JSON, unknown enum variants) answer like every
-    // other 400 — `{"error": …}` — so the UI can show the reason.
+    // Body/query errors (malformed JSON, a broken field rule, unknown enum
+    // variants) answer like every other 400 — `{"error": …}` — so the UI can
+    // show the reason (ADR-0038).
     cfg.app_data(
         web::JsonConfig::default()
-            .error_handler(|err, _| errors::AppError::BadRequest(err.to_string()).into()),
+            .error_handler(|err, _| errors::AppError::from_json_payload(&err).into()),
+    )
+    .app_data(
+        web::QueryConfig::default()
+            .error_handler(|err, _| errors::AppError::from_query_payload(&err).into()),
     )
     .route(
         "/api/changes",

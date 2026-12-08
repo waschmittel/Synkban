@@ -166,6 +166,7 @@ pub(crate) fn scan_attachment_sidecars(data_dir: &Path, board_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::valid;
     use crate::store::boards::create_board;
     use crate::store::cards::create_card;
     use crate::store::io::drain_file_ops;
@@ -203,10 +204,10 @@ mod tests {
         std::thread::scope(|s| {
             s.spawn(|| {
                 for _ in 0..150 {
-                    let b = create_board(&data, "Churn").unwrap();
+                    let b = create_board(&data, &valid("Churn")).unwrap();
                     for _ in 0..3 {
-                        let l = create_list(&data, &b.id, "L").unwrap();
-                        create_card(&data, &l.id, "C").unwrap();
+                        let l = create_list(&data, &b.id, &valid("L")).unwrap();
+                        create_card(&data, &l.id, &valid("C")).unwrap();
                     }
                     update_board(&data, &b.id, None, None, Some(true), None).unwrap();
                     delete_board(&data, &b.id).unwrap();
@@ -215,7 +216,7 @@ mod tests {
             });
             let mut scans = 0;
             while !done.load(Ordering::Relaxed) || scans == 0 {
-                list_boards_with_stats(&data, Some("2026-01-01")).unwrap();
+                list_boards_with_stats(&data, Some(&valid("2026-01-01"))).unwrap();
                 get_per_board_mtimes(&data).unwrap();
                 get_latest_mtime(&data).unwrap();
                 assert_eq!(collect_warnings(&data), Vec::<String>::new());
@@ -234,7 +235,7 @@ mod tests {
     #[test]
     fn board_without_board_json_is_not_a_board() {
         let d = tmp();
-        let b = create_board(d.path(), "Real").unwrap();
+        let b = create_board(d.path(), &valid("Real")).unwrap();
         fs::create_dir_all(boards_dir(d.path()).join("half-written")).unwrap();
         let ids = board_ids(d.path()).unwrap();
         assert_eq!(ids, vec![b.id]);
@@ -243,8 +244,8 @@ mod tests {
     #[test]
     fn list_without_list_json_is_not_a_list() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "Real").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("Real")).unwrap();
         fs::create_dir_all(lists_dir(d.path(), &b.id).join("half-written")).unwrap();
         let ids = list_ids(d.path(), &b.id).unwrap();
         assert_eq!(ids, vec![l.id]);
@@ -253,9 +254,9 @@ mod tests {
     #[test]
     fn cards_skips_non_json_files() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         fs::write(cards_dir(d.path(), &b.id, &l.id).join("stray.tmp"), b"x").unwrap();
         let found = cards(d.path(), &b.id, &l.id).unwrap();
         assert_eq!(found.len(), 1);
@@ -265,7 +266,7 @@ mod tests {
     #[test]
     fn corrupt_board_json_is_skipped_not_fatal() {
         let d = tmp();
-        let good = create_board(d.path(), "Good").unwrap();
+        let good = create_board(d.path(), &valid("Good")).unwrap();
         // A second board dir with a marker file present but unparseable.
         let bad = boards_dir(d.path()).join("corrupt");
         fs::create_dir_all(&bad).unwrap();
@@ -279,9 +280,9 @@ mod tests {
     #[test]
     fn corrupt_card_is_skipped_not_fatal() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let good = create_card(d.path(), &l.id, "Good").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let good = create_card(d.path(), &l.id, &valid("Good")).unwrap();
         fs::write(
             cards_dir(d.path(), &b.id, &l.id).join("broken.json"),
             b"{ oops",
@@ -296,9 +297,9 @@ mod tests {
     #[test]
     fn collect_warnings_reports_corrupt_files_and_is_clean_otherwise() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        create_card(d.path(), &l.id, &valid("C")).unwrap();
         assert!(
             collect_warnings(d.path()).is_empty(),
             "healthy tree has no warnings"
@@ -322,9 +323,9 @@ mod tests {
         use crate::store::attachments::create_attachment;
         use crate::store::paths::attachment_dir;
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         create_attachment(d.path(), &c.id, "ok.txt", "text/plain", b"hi").unwrap();
         assert!(collect_warnings(d.path()).is_empty());
 

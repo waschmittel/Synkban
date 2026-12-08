@@ -267,6 +267,7 @@ fn walk_mtime(dir: &Path, latest: &mut u64) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::valid;
     use crate::store::boards::create_board;
     use tempfile::TempDir;
 
@@ -286,14 +287,14 @@ mod tests {
     fn get_latest_mtime_after_writes() {
         let d = tmp();
         assert_eq!(get_latest_mtime(d.path()).unwrap(), 0);
-        create_board(d.path(), "Board").unwrap();
+        create_board(d.path(), &valid("Board")).unwrap();
         assert!(get_latest_mtime(d.path()).unwrap() > 0);
     }
 
     #[test]
     fn drain_file_ops_basic() {
         let d = tmp();
-        create_board(d.path(), "Board").unwrap();
+        create_board(d.path(), &valid("Board")).unwrap();
         let ops = drain_file_ops(d.path());
         assert!(!ops.is_empty());
         assert!(ops.iter().any(|o| o.contains("wrote")));

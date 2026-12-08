@@ -36,7 +36,7 @@ pub async fn update_list(
             store::update_list(
                 dd,
                 &list_id,
-                body.title.as_deref(),
+                body.title.as_ref(),
                 body.position,
                 body.collapsed,
             )

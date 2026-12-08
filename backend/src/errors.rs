@@ -1,4 +1,6 @@
+use actix_web::error::{JsonPayloadError, QueryPayloadError};
 use actix_web::{HttpResponse, ResponseError};
+use serde_json::error::Category;
 use std::fmt;
 
 #[derive(Debug)]
@@ -15,6 +17,30 @@ impl AppError {
     /// `Io` error for content that can't be (de)serialised.
     pub fn invalid_data(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         AppError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+
+    /// A body that didn't parse. A rejected value (a `fields` rule, an
+    /// unknown variant, a wrong type, a missing field) reads as serde's bare
+    /// message, without actix's "Json deserialize error: " and serde's
+    /// " at line … column …" (ADR-0038); malformed JSON keeps both.
+    pub fn from_json_payload(err: &JsonPayloadError) -> Self {
+        let msg = match err {
+            JsonPayloadError::Deserialize(e) if e.classify() == Category::Data => {
+                let full = e.to_string();
+                let at = format!(" at line {} column {}", e.line(), e.column());
+                full.strip_suffix(&at).unwrap_or(&full).to_string()
+            }
+            _ => err.to_string(),
+        };
+        AppError::BadRequest(msg)
+    }
+
+    /// A query string that didn't parse, as its bare serde message.
+    pub fn from_query_payload(err: &QueryPayloadError) -> Self {
+        AppError::BadRequest(match err {
+            QueryPayloadError::Deserialize(e) => e.to_string(),
+            _ => err.to_string(),
+        })
     }
 }
 

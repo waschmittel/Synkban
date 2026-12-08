@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::errors::AppError;
+use crate::fields::{ListTitle, Position};
 use crate::models::List;
 use crate::store::card_index::{self, CardLocation};
 use crate::store::cards::{read_card, write_card};
@@ -22,9 +23,8 @@ pub(crate) fn find_board_for_list(data_dir: &Path, list_id: &str) -> Result<Stri
     Err(AppError::NotFound("List not found".into()))
 }
 
-pub fn create_list(data_dir: &Path, board_id: &str, title: &str) -> Result<List, AppError> {
+pub fn create_list(data_dir: &Path, board_id: &str, title: &ListTitle) -> Result<List, AppError> {
     check_id(board_id)?;
-    check_non_empty(title, "list title")?;
     if !board_json(data_dir, board_id).exists() {
         return Err(AppError::NotFound("Board not found".into()));
     }
@@ -55,8 +55,8 @@ fn max_position(data_dir: &Path, board_id: &str) -> Result<f64, AppError> {
 pub fn update_list(
     data_dir: &Path,
     list_id: &str,
-    title: Option<&str>,
-    position: Option<f64>,
+    title: Option<&ListTitle>,
+    position: Option<Position>,
     collapsed: Option<bool>,
 ) -> Result<List, AppError> {
     let board_id = find_board_for_list(data_dir, list_id)?;
@@ -64,12 +64,10 @@ pub fn update_list(
     let mut list: List = read_json(&path)?;
 
     if let Some(t) = title {
-        check_non_empty(t, "list title")?;
         list.title = t.to_string();
     }
     if let Some(p) = position {
-        check_position(p)?;
-        list.position = p;
+        list.position = *p;
     }
     if let Some(c) = collapsed {
         list.collapsed = c;
@@ -125,6 +123,7 @@ fn archive_into_orphans(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::{valid, Position};
     use crate::store::boards::{create_board, get_board};
     use crate::store::cards::{create_card, get_archived_cards};
     use crate::store::io::drain_file_ops;
@@ -139,8 +138,8 @@ mod tests {
     #[test]
     fn create_list_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l = create_list(d.path(), &b.id, "To Do").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("To Do")).unwrap();
         assert_eq!(l.title, "To Do");
         assert_eq!(l.board_id, b.id);
         assert_eq!(l.position, 1.0);
@@ -149,10 +148,10 @@ mod tests {
     #[test]
     fn create_list_position_increments() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l1 = create_list(d.path(), &b.id, "A").unwrap();
-        let l2 = create_list(d.path(), &b.id, "B").unwrap();
-        let l3 = create_list(d.path(), &b.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l1 = create_list(d.path(), &b.id, &valid("A")).unwrap();
+        let l2 = create_list(d.path(), &b.id, &valid("B")).unwrap();
+        let l3 = create_list(d.path(), &b.id, &valid("C")).unwrap();
         assert_eq!(l1.position, 1.0);
         assert_eq!(l2.position, 2.0);
         assert_eq!(l3.position, 3.0);
@@ -161,16 +160,16 @@ mod tests {
     #[test]
     fn create_list_board_not_found() {
         let d = tmp();
-        let err = create_list(d.path(), "fake", "List").unwrap_err();
+        let err = create_list(d.path(), "fake", &valid("List")).unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
     }
 
     #[test]
     fn update_list_title() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l = create_list(d.path(), &b.id, "Old").unwrap();
-        let updated = update_list(d.path(), &l.id, Some("New"), None, None).unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("Old")).unwrap();
+        let updated = update_list(d.path(), &l.id, Some(&valid("New")), None, None).unwrap();
         assert_eq!(updated.title, "New");
         assert_eq!(updated.position, l.position);
     }
@@ -178,9 +177,16 @@ mod tests {
     #[test]
     fn update_list_position() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l = create_list(d.path(), &b.id, "List").unwrap();
-        let updated = update_list(d.path(), &l.id, None, Some(5.5), None).unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("List")).unwrap();
+        let updated = update_list(
+            d.path(),
+            &l.id,
+            None,
+            Some(Position::try_from(5.5).unwrap()),
+            None,
+        )
+        .unwrap();
         assert_eq!(updated.position, 5.5);
         assert_eq!(updated.title, "List");
     }
@@ -188,8 +194,8 @@ mod tests {
     #[test]
     fn update_list_collapsed_persists_and_defaults_to_expanded() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
         assert!(!l.collapsed);
         assert!(
             update_list(d.path(), &l.id, None, None, Some(true))
@@ -197,7 +203,7 @@ mod tests {
                 .collapsed
         );
         // Other updates leave it alone.
-        let renamed = update_list(d.path(), &l.id, Some("R"), None, None).unwrap();
+        let renamed = update_list(d.path(), &l.id, Some(&valid("R")), None, None).unwrap();
         assert!(renamed.collapsed);
         assert!(get_board(d.path(), &b.id).unwrap().lists[0].collapsed);
     }
@@ -205,15 +211,15 @@ mod tests {
     #[test]
     fn update_list_not_found() {
         let d = tmp();
-        let err = update_list(d.path(), "fake", Some("X"), None, None).unwrap_err();
+        let err = update_list(d.path(), "fake", Some(&valid("X")), None, None).unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
     }
 
     #[test]
     fn delete_list_empty() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l = create_list(d.path(), &b.id, "List").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("List")).unwrap();
         delete_list(d.path(), &l.id).unwrap();
         assert!(get_board(d.path(), &b.id).unwrap().lists.is_empty());
     }
@@ -221,11 +227,11 @@ mod tests {
     #[test]
     fn delete_list_archives_cards() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l = create_list(d.path(), &b.id, "List").unwrap();
-        create_card(d.path(), &l.id, "Card 1").unwrap();
-        create_card(d.path(), &l.id, "Card 2").unwrap();
-        create_card(d.path(), &l.id, "Card 3").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("List")).unwrap();
+        create_card(d.path(), &l.id, &valid("Card 1")).unwrap();
+        create_card(d.path(), &l.id, &valid("Card 2")).unwrap();
+        create_card(d.path(), &l.id, &valid("Card 3")).unwrap();
         delete_list(d.path(), &l.id).unwrap();
 
         assert!(!list_dir(d.path(), &b.id, &l.id).exists());
@@ -244,8 +250,8 @@ mod tests {
     #[test]
     fn delete_last_list_removes_lists_parent_dir() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
         let lists_parent = lists_dir(d.path(), &b.id);
         assert!(lists_parent.exists());
         delete_list(d.path(), &l.id).unwrap();
@@ -258,9 +264,9 @@ mod tests {
     #[test]
     fn lists_parent_kept_with_remaining_lists() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l1 = create_list(d.path(), &b.id, "L1").unwrap();
-        let _l2 = create_list(d.path(), &b.id, "L2").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l1 = create_list(d.path(), &b.id, &valid("L1")).unwrap();
+        let _l2 = create_list(d.path(), &b.id, &valid("L2")).unwrap();
         delete_list(d.path(), &l1.id).unwrap();
         assert!(
             lists_dir(d.path(), &b.id).exists(),

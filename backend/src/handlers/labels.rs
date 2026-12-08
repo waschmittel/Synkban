@@ -13,7 +13,7 @@ pub async fn create_label(
     let board_id = path.into_inner();
     let (label, created) = store::audit_op(
         &data_dir,
-        |dd| store::create_label(dd, &board_id, &body.name, body.color.as_deref()),
+        |dd| store::create_label(dd, &board_id, &body.name, body.color.as_ref()),
         |(l, created)| {
             format!(
                 "{} label \"{}\" (id: {}, color: {}) in board {}",
@@ -59,8 +59,8 @@ pub async fn update_label(
             store::update_label_by_id(
                 dd,
                 &label_id,
-                body.name.as_deref(),
-                body.color.as_deref(),
+                body.name.as_ref(),
+                body.color.as_ref(),
                 body.merge,
             )
         },

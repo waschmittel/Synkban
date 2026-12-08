@@ -20,7 +20,7 @@ pub async fn list_boards(
     data_dir: web::Data<PathBuf>,
     query: web::Query<BoardsQuery>,
 ) -> Result<HttpResponse, AppError> {
-    let boards = store::list_boards_with_stats(&data_dir, query.today.as_deref())?;
+    let boards = store::list_boards_with_stats(&data_dir, query.today.as_ref())?;
     Ok(HttpResponse::Ok().json(boards))
 }
 
@@ -55,14 +55,14 @@ pub async fn update_board(
     body: web::Json<UpdateBoard>,
 ) -> Result<HttpResponse, AppError> {
     let board_id = path.into_inner();
-    let color = body.color.as_ref().map(|c| c.as_deref());
+    let color = body.color.as_ref().map(Option::as_ref);
     let board = store::audit_op(
         &data_dir,
         |dd| {
             store::update_board(
                 dd,
                 &board_id,
-                body.title.as_deref(),
+                body.title.as_ref(),
                 color,
                 body.archived,
                 body.mode,

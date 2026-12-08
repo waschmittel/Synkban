@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::errors::AppError;
+use crate::fields::{BoardTitle, HexColor, Today};
 use crate::models::*;
 use crate::store::io::{now_timestamp, read_json, set_archived, track, write_json};
 use crate::store::paths::*;
@@ -74,18 +75,12 @@ pub fn list_boards(data_dir: &Path) -> Result<Vec<Board>, AppError> {
     Ok(boards)
 }
 
-/// Active boards with their `BoardStats` (`today`: `YYYY-MM-DD`).
+/// Active boards with their `BoardStats`.
 pub fn list_boards_with_stats(
     data_dir: &Path,
-    today: Option<&str>,
+    today: Option<&Today>,
 ) -> Result<Vec<Board>, AppError> {
-    if let Some(t) = today {
-        if !is_valid_iso_date(t) {
-            return Err(AppError::BadRequest(
-                "today must be in YYYY-MM-DD format".into(),
-            ));
-        }
-    }
+    let today = today.map(|t| t.as_str());
     let mut boards = list_boards(data_dir)?;
     let mtimes = crate::store::io::get_per_board_mtimes(data_dir)?;
     for b in &mut boards {
@@ -136,8 +131,7 @@ fn scan_boards(data_dir: &Path, want_archived: bool) -> Result<Vec<Board>, AppEr
         .collect())
 }
 
-pub fn create_board(data_dir: &Path, title: &str) -> Result<Board, AppError> {
-    check_non_empty(title, "board title")?;
+pub fn create_board(data_dir: &Path, title: &BoardTitle) -> Result<Board, AppError> {
     let id = uuid::Uuid::new_v4().to_string();
     let dir = board_dir(data_dir, &id);
     fs::create_dir_all(dir.join("lists"))?;
@@ -233,21 +227,17 @@ pub fn get_board(data_dir: &Path, board_id: &str) -> Result<BoardDetail, AppErro
 pub fn update_board(
     data_dir: &Path,
     board_id: &str,
-    title: Option<&str>,
-    color: Option<Option<&str>>,
+    title: Option<&BoardTitle>,
+    color: Option<Option<&HexColor>>,
     archived: Option<bool>,
     mode: Option<BoardMode>,
 ) -> Result<Board, AppError> {
     let mut bf = read_board_file(data_dir, board_id)?;
     if let Some(t) = title {
-        check_non_empty(t, "board title")?;
         bf.title = t.to_string();
     }
     if let Some(c) = color {
-        if let Some(hex) = c {
-            check_hex_color(hex)?;
-        }
-        bf.color = c.map(str::to_string);
+        bf.color = c.map(|hex| hex.to_string());
     }
     if let Some(a) = archived {
         set_archived(&mut bf.archived, &mut bf.archived_at, a);
@@ -275,6 +265,7 @@ pub fn delete_board(data_dir: &Path, board_id: &str) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::valid;
     use crate::store::cards::{create_card, update_card};
     use crate::store::io::drain_file_ops;
     use crate::store::lists::create_list;
@@ -295,7 +286,7 @@ mod tests {
     #[test]
     fn create_board_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "My Board").unwrap();
+        let b = create_board(d.path(), &valid("My Board")).unwrap();
         assert_eq!(b.title, "My Board");
         assert!(!b.id.is_empty());
         assert!(!b.created_at.is_empty());
@@ -307,9 +298,9 @@ mod tests {
     #[test]
     fn list_boards_returns_created() {
         let d = tmp();
-        let b1 = create_board(d.path(), "A").unwrap();
-        let b2 = create_board(d.path(), "B").unwrap();
-        let b3 = create_board(d.path(), "C").unwrap();
+        let b1 = create_board(d.path(), &valid("A")).unwrap();
+        let b2 = create_board(d.path(), &valid("B")).unwrap();
+        let b3 = create_board(d.path(), &valid("C")).unwrap();
         let boards = list_boards(d.path()).unwrap();
         assert_eq!(boards.len(), 3);
         let ids: Vec<&str> = boards.iter().map(|b| b.id.as_str()).collect();
@@ -328,7 +319,7 @@ mod tests {
     #[test]
     fn get_board_empty() {
         let d = tmp();
-        let b = create_board(d.path(), "Test").unwrap();
+        let b = create_board(d.path(), &valid("Test")).unwrap();
         let detail = get_board(d.path(), &b.id).unwrap();
         assert_eq!(detail.id, b.id);
         assert_eq!(detail.title, "Test");
@@ -339,12 +330,12 @@ mod tests {
     #[test]
     fn get_board_with_lists_and_cards() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l1 = create_list(d.path(), &b.id, "List 1").unwrap();
-        let l2 = create_list(d.path(), &b.id, "List 2").unwrap();
-        let c1 = create_card(d.path(), &l1.id, "Card A").unwrap();
-        let c2 = create_card(d.path(), &l1.id, "Card B").unwrap();
-        let _c3 = create_card(d.path(), &l2.id, "Card C").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l1 = create_list(d.path(), &b.id, &valid("List 1")).unwrap();
+        let l2 = create_list(d.path(), &b.id, &valid("List 2")).unwrap();
+        let c1 = create_card(d.path(), &l1.id, &valid("Card A")).unwrap();
+        let c2 = create_card(d.path(), &l1.id, &valid("Card B")).unwrap();
+        let _c3 = create_card(d.path(), &l2.id, &valid("Card C")).unwrap();
 
         let detail = get_board(d.path(), &b.id).unwrap();
         assert_eq!(detail.lists.len(), 2);
@@ -359,10 +350,10 @@ mod tests {
     #[test]
     fn get_board_filters_archived_cards() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l = create_list(d.path(), &b.id, "List").unwrap();
-        let c1 = create_card(d.path(), &l.id, "Visible").unwrap();
-        let c2 = create_card(d.path(), &l.id, "Archived").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("List")).unwrap();
+        let c1 = create_card(d.path(), &l.id, &valid("Visible")).unwrap();
+        let c2 = create_card(d.path(), &l.id, &valid("Archived")).unwrap();
         update_card(
             d.path(),
             &c2.id,
@@ -381,8 +372,8 @@ mod tests {
     #[test]
     fn update_board_title() {
         let d = tmp();
-        let b = create_board(d.path(), "Old").unwrap();
-        let updated = update_board(d.path(), &b.id, Some("New"), None, None, None).unwrap();
+        let b = create_board(d.path(), &valid("Old")).unwrap();
+        let updated = update_board(d.path(), &b.id, Some(&valid("New")), None, None, None).unwrap();
         assert_eq!(updated.title, "New");
         assert_eq!(get_board(d.path(), &b.id).unwrap().title, "New");
     }
@@ -390,26 +381,32 @@ mod tests {
     #[test]
     fn update_board_color() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let updated =
-            update_board(d.path(), &b.id, None, Some(Some("#ff0000")), None, None).unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let updated = update_board(
+            d.path(),
+            &b.id,
+            None,
+            Some(Some(&valid("#ff0000"))),
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(updated.color, Some("#ff0000".into()));
         let cleared = update_board(d.path(), &b.id, None, Some(None), None, None).unwrap();
         assert!(cleared.color.is_none());
-        assert!(update_board(d.path(), &b.id, None, Some(Some("red")), None, None).is_err());
     }
 
     #[test]
     fn board_mode_defaults_to_kanban_and_persists() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
         assert_eq!(b.mode, BoardMode::Kanban);
         let updated =
             update_board(d.path(), &b.id, None, None, None, Some(BoardMode::Notes)).unwrap();
         assert_eq!(updated.mode, BoardMode::Notes);
         assert_eq!(get_board(d.path(), &b.id).unwrap().mode, BoardMode::Notes);
         // Other updates leave it alone.
-        update_board(d.path(), &b.id, Some("Renamed"), None, None, None).unwrap();
+        update_board(d.path(), &b.id, Some(&valid("Renamed")), None, None, None).unwrap();
         assert_eq!(
             read_board_file(d.path(), &b.id).unwrap().mode,
             BoardMode::Notes
@@ -419,7 +416,7 @@ mod tests {
     #[test]
     fn board_file_without_mode_reads_as_kanban() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
         let path = board_dir(d.path(), &b.id).join("board.json");
         let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         v.as_object_mut().unwrap().remove("mode");
@@ -435,21 +432,42 @@ mod tests {
         use crate::store::cards::{create_card_with, update_card};
         use crate::store::lists::create_list;
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let empty = create_board(d.path(), "Empty").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let l2 = create_list(d.path(), &b.id, "L2").unwrap();
-        create_card_with(d.path(), &l.id, "past", &[], Some("2026-11-16")).unwrap();
-        create_card_with(d.path(), &l2.id, "today", &[], Some("2026-11-17")).unwrap();
-        create_card_with(d.path(), &l2.id, "none", &[], None).unwrap();
-        let archived = create_card_with(d.path(), &l.id, "a", &[], Some("2020-01-01")).unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let empty = create_board(d.path(), &valid("Empty")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let l2 = create_list(d.path(), &b.id, &valid("L2")).unwrap();
+        create_card_with(
+            d.path(),
+            &l.id,
+            &valid("past"),
+            &[],
+            Some(&valid("2026-11-16")),
+        )
+        .unwrap();
+        create_card_with(
+            d.path(),
+            &l2.id,
+            &valid("today"),
+            &[],
+            Some(&valid("2026-11-17")),
+        )
+        .unwrap();
+        create_card_with(d.path(), &l2.id, &valid("none"), &[], None).unwrap();
+        let archived = create_card_with(
+            d.path(),
+            &l.id,
+            &valid("a"),
+            &[],
+            Some(&valid("2020-01-01")),
+        )
+        .unwrap();
         let patch = CardPatch {
             archived: Some(true),
             ..Default::default()
         };
         update_card(d.path(), &archived.id, patch).unwrap();
 
-        let boards = list_boards_with_stats(d.path(), Some("2026-11-17")).unwrap();
+        let boards = list_boards_with_stats(d.path(), Some(&valid("2026-11-17"))).unwrap();
         let stats = |id: &str| {
             boards
                 .iter()
@@ -481,16 +499,16 @@ mod tests {
     #[test]
     fn update_board_not_found() {
         let d = tmp();
-        let err = update_board(d.path(), "fake", Some("X"), None, None, None).unwrap_err();
+        let err = update_board(d.path(), "fake", Some(&valid("X")), None, None, None).unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
     }
 
     #[test]
     fn reorder_boards_renumbers_positions() {
         let d = tmp();
-        let a = create_board(d.path(), "A").unwrap();
-        let b = create_board(d.path(), "B").unwrap();
-        let c = create_board(d.path(), "C").unwrap();
+        let a = create_board(d.path(), &valid("A")).unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let c = create_board(d.path(), &valid("C")).unwrap();
         reorder_boards(d.path(), &[c.id, b.id, a.id]).unwrap();
         let boards = list_boards(d.path()).unwrap();
         let titles: Vec<&str> = boards.iter().map(|b| b.title.as_str()).collect();
@@ -503,8 +521,8 @@ mod tests {
     #[test]
     fn reorder_boards_skips_corrupt_board() {
         let d = tmp();
-        let a = create_board(d.path(), "A").unwrap();
-        let b = create_board(d.path(), "B").unwrap();
+        let a = create_board(d.path(), &valid("A")).unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
         // Corrupt B's board.json: reorder must still renumber A, not error out.
         fs::write(board_dir(d.path(), &b.id).join("board.json"), b"{ broken").unwrap();
         reorder_boards(d.path(), &[b.id.clone(), a.id.clone()]).unwrap();
@@ -515,8 +533,8 @@ mod tests {
     #[test]
     fn reorder_boards_skips_archived() {
         let d = tmp();
-        let a = create_board(d.path(), "A").unwrap();
-        let b = create_board(d.path(), "B").unwrap();
+        let a = create_board(d.path(), &valid("A")).unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
         update_board(d.path(), &b.id, None, None, Some(true), None).unwrap();
         reorder_boards(d.path(), &[b.id, a.id]).unwrap();
         let active = list_boards(d.path()).unwrap();
@@ -527,15 +545,15 @@ mod tests {
     #[test]
     fn create_board_assigns_increasing_position() {
         let d = tmp();
-        let a = create_board(d.path(), "A").unwrap();
-        let b = create_board(d.path(), "B").unwrap();
+        let a = create_board(d.path(), &valid("A")).unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
         assert!(b.position > a.position);
     }
 
     #[test]
     fn archive_board() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
         assert!(!b.archived);
         update_board(d.path(), &b.id, None, None, Some(true), None).unwrap();
         assert!(list_boards(d.path()).unwrap().is_empty());
@@ -548,7 +566,7 @@ mod tests {
     #[test]
     fn archive_sets_archived_at_and_restore_clears_it() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
         assert!(b.archived_at.is_none());
         let archived = update_board(d.path(), &b.id, None, None, Some(true), None).unwrap();
         assert!(archived.archived_at.is_some());
@@ -559,8 +577,8 @@ mod tests {
     #[test]
     fn list_archived_boards_sorted_descending_by_archival_date() {
         let d = tmp();
-        let a = create_board(d.path(), "A").unwrap();
-        let b = create_board(d.path(), "B").unwrap();
+        let a = create_board(d.path(), &valid("A")).unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
 
         update_board(d.path(), &b.id, None, None, Some(true), None).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(1100));
@@ -574,7 +592,7 @@ mod tests {
     #[test]
     fn delete_board_requires_archived() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
         let err = delete_board(d.path(), &b.id).unwrap_err();
         assert!(matches!(err, AppError::BadRequest(_)));
     }
@@ -582,7 +600,7 @@ mod tests {
     #[test]
     fn delete_board_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
         update_board(d.path(), &b.id, None, None, Some(true), None).unwrap();
         delete_board(d.path(), &b.id).unwrap();
         assert!(!board_dir(d.path(), &b.id).exists());
@@ -599,9 +617,9 @@ mod tests {
     #[test]
     fn delete_board_cascades() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l = create_list(d.path(), &b.id, "List").unwrap();
-        create_card(d.path(), &l.id, "Card").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("List")).unwrap();
+        create_card(d.path(), &l.id, &valid("Card")).unwrap();
         update_board(d.path(), &b.id, None, None, Some(true), None).unwrap();
         delete_board(d.path(), &b.id).unwrap();
         assert!(!board_dir(d.path(), &b.id).exists());

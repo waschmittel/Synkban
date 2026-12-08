@@ -578,6 +578,7 @@ impl CardSync<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::valid;
     use crate::models::CardPatch;
     use crate::store::{
         create_attachment, create_board, create_card, create_list, delete_board, delete_card,
@@ -592,11 +593,11 @@ mod tests {
         let mirror = root.path().join("mirror");
         fs::create_dir_all(&data).unwrap();
 
-        let board = create_board(&data, "Engineering").unwrap();
-        let l_todo = create_list(&data, &board.id, "Todo").unwrap();
-        let l_done = create_list(&data, &board.id, "Done").unwrap();
-        let c1 = create_card(&data, &l_todo.id, "Task *One*").unwrap();
-        let c2 = create_card(&data, &l_todo.id, "Task Two").unwrap();
+        let board = create_board(&data, &valid("Engineering")).unwrap();
+        let l_todo = create_list(&data, &board.id, &valid("Todo")).unwrap();
+        let l_done = create_list(&data, &board.id, &valid("Done")).unwrap();
+        let c1 = create_card(&data, &l_todo.id, &valid("Task *One*")).unwrap();
+        let c2 = create_card(&data, &l_todo.id, &valid("Task Two")).unwrap();
         let att1 = create_attachment(&data, &c1.id, "spec.txt", "text/plain", b"hello").unwrap();
         create_attachment(
             &data,

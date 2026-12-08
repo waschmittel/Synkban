@@ -51,7 +51,6 @@ pub async fn update_settings(
     body: web::Json<UpdateSettings>,
 ) -> Result<HttpResponse, AppError> {
     let is_desktop = is_desktop(&desktop_mode);
-    check_general_settings(&body)?;
     let mirror_changes = mirror_changes(&body, is_desktop, &data_dir)?;
 
     let mut mirror_dir_changed = false;
@@ -79,15 +78,6 @@ pub async fn update_settings(
     Ok(HttpResponse::Ok().json(settings_response(&data_dir, &cfg, is_desktop)))
 }
 
-fn check_general_settings(body: &UpdateSettings) -> Result<(), AppError> {
-    if let Some(Some(dir)) = &body.data_dir {
-        if dir.trim().is_empty() {
-            return Err(AppError::BadRequest("data_dir must not be empty".into()));
-        }
-    }
-    Ok(())
-}
-
 fn apply_general_settings(body: &UpdateSettings, c: &mut config::Config) {
     c.startup_view = body.startup_view.or(c.startup_view);
     c.theme = body.theme.or(c.theme);
@@ -95,7 +85,7 @@ fn apply_general_settings(body: &UpdateSettings, c: &mut config::Config) {
         c.last_board_id = id.clone();
     }
     if let Some(dir) = &body.data_dir {
-        c.data_dir = dir.as_ref().map(|d| d.trim().to_string());
+        c.data_dir = dir.as_ref().map(|d| d.to_string());
     }
 }
 
@@ -137,13 +127,9 @@ fn mirror_changes(
         ));
     }
     let dir = match &body.mirror_dir {
-        Some(Some(raw)) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err(AppError::BadRequest("mirror_dir must not be empty".into()));
-            }
-            mirror::validate_mirror_dir(Path::new(trimmed), data_dir, &config::config_dir())?;
-            Some(Some(trimmed.to_string()))
+        Some(Some(dir)) => {
+            mirror::validate_mirror_dir(Path::new(dir.as_str()), data_dir, &config::config_dir())?;
+            Some(Some(dir.to_string()))
         }
         Some(None) => Some(None),
         None => None,

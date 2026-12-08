@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use crate::errors::AppError;
 use crate::models::*;
-use crate::store::{self, paths::check_due_date};
+use crate::store;
 
 const MAX_ATTACHMENT_SIZE: usize = 50 * 1024 * 1024; // 50 MB
 
@@ -81,9 +81,6 @@ pub async fn create_card(
     path: web::Path<String>,
     body: web::Json<CreateCard>,
 ) -> Result<HttpResponse, AppError> {
-    if let Some(d) = body.due_date.as_deref() {
-        check_due_date(d)?;
-    }
     let list_id = path.into_inner();
     let card = store::audit_op(
         &data_dir,
@@ -93,7 +90,7 @@ pub async fn create_card(
                 &list_id,
                 &body.title,
                 &body.label_ids,
-                body.due_date.as_deref(),
+                body.due_date.as_ref(),
             )
         },
         |c| {
@@ -111,11 +108,8 @@ pub async fn update_card(
     path: web::Path<String>,
     body: web::Json<UpdateCard>,
 ) -> Result<HttpResponse, AppError> {
-    if let Some(Some(d)) = &body.due_date {
-        check_due_date(d)?;
-    }
     let card_id = path.into_inner();
-    let due_date = body.due_date.as_ref().map(|dd| dd.as_deref());
+    let due_date = body.due_date.as_ref().map(Option::as_ref);
     let fields = changed_fields(&body);
 
     let checklist = body.checklist.clone();
@@ -126,7 +120,7 @@ pub async fn update_card(
                 dd,
                 &card_id,
                 CardPatch {
-                    title: body.title.as_deref(),
+                    title: body.title.as_ref(),
                     description: body.description.as_deref(),
                     position: body.position,
                     list_id: body.list_id.as_deref(),
@@ -263,7 +257,6 @@ pub async fn delete_attachment(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::is_valid_iso_date;
 
     #[test]
     fn attachment_disposition_has_ascii_fallback_and_utf8_name() {
@@ -294,73 +287,5 @@ mod tests {
         assert_eq!(changed_fields(&body), "title, restored, due_date");
         let empty: UpdateCard = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(changed_fields(&empty), "no-op");
-    }
-
-    #[test]
-    fn valid_iso_dates() {
-        assert!(is_valid_iso_date("2024-01-01"));
-        assert!(is_valid_iso_date("2024-12-31"));
-        assert!(is_valid_iso_date("2000-02-29"));
-        assert!(is_valid_iso_date("1999-06-15"));
-    }
-
-    #[test]
-    fn invalid_too_short() {
-        assert!(!is_valid_iso_date("2024-1-1"));
-    }
-
-    #[test]
-    fn invalid_not_a_date() {
-        assert!(!is_valid_iso_date("not-a-date"));
-    }
-
-    #[test]
-    fn invalid_wrong_separators() {
-        assert!(!is_valid_iso_date("2024/01/01"));
-    }
-
-    #[test]
-    fn invalid_month_zero() {
-        assert!(!is_valid_iso_date("2024-00-01"));
-    }
-
-    #[test]
-    fn invalid_month_thirteen() {
-        assert!(!is_valid_iso_date("2024-13-01"));
-    }
-
-    #[test]
-    fn invalid_day_zero() {
-        assert!(!is_valid_iso_date("2024-01-00"));
-    }
-
-    #[test]
-    fn invalid_day_thirtytwo() {
-        assert!(!is_valid_iso_date("2024-01-32"));
-    }
-
-    #[test]
-    fn invalid_empty() {
-        assert!(!is_valid_iso_date(""));
-    }
-
-    #[test]
-    fn invalid_no_dashes() {
-        assert!(!is_valid_iso_date("20240101"));
-    }
-
-    #[test]
-    fn invalid_year_zero() {
-        assert!(!is_valid_iso_date("0000-01-01"));
-    }
-
-    #[test]
-    fn invalid_calendar_days_and_non_leap_feb_29() {
-        assert!(!is_valid_iso_date("2025-02-29"));
-        assert!(!is_valid_iso_date("2026-02-30"));
-        assert!(!is_valid_iso_date("2026-04-31"));
-        assert!(!is_valid_iso_date("1900-02-29"));
-        assert!(is_valid_iso_date("2024-02-29"));
-        assert!(is_valid_iso_date("2000-02-29"));
     }
 }

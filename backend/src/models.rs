@@ -2,9 +2,15 @@
 //! `frontend/src/shared/generated/api.ts` (ADR-0037): `ts(optional_fields)`
 //! where a `None` is omitted (`skip_serializing_if`) or may be (requests),
 //! `ts(as = "Option<_>")` for defaulted request fields, `ts(skip)` for fields
-//! never sent.
+//! never sent. Request fields with a rule are `crate::fields` types
+//! (ADR-0038); persisted and response models keep plain types.
 
 use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::fields::{
+    BoardTitle, CardTitle, Checklist, DataDir, DueDate, HexColor, LabelName, ListTitle, MirrorDir,
+    Position, Today,
+};
 
 /// Distinguishes "field absent" (None) from "field is null" (Some(None)) during deserialization.
 /// Plain `Option<Option<T>>` collapses both to None, so we wrap the inner Option in Some(_) here.
@@ -88,7 +94,7 @@ pub struct BoardStats {
 #[derive(Debug, Deserialize)]
 pub struct BoardsQuery {
     /// The client's local date, `YYYY-MM-DD`: what "overdue" is measured against.
-    pub today: Option<String>,
+    pub today: Option<Today>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -219,16 +225,16 @@ pub struct WarningList {
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateBoard {
-    pub title: String,
+    pub title: BoardTitle,
 }
 
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct UpdateBoard {
-    pub title: Option<String>,
+    pub title: Option<BoardTitle>,
     /// `#RRGGBB`; `null` clears it.
     #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub color: Option<Option<String>>,
+    pub color: Option<Option<HexColor>>,
     pub archived: Option<bool>,
     pub mode: Option<BoardMode>,
 }
@@ -236,49 +242,49 @@ pub struct UpdateBoard {
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateList {
-    pub title: String,
+    pub title: ListTitle,
 }
 
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct UpdateList {
-    pub title: Option<String>,
-    pub position: Option<f64>,
+    pub title: Option<ListTitle>,
+    pub position: Option<Position>,
     pub collapsed: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct CreateCard {
-    pub title: String,
+    pub title: CardTitle,
     /// Quick-add tokens (`#label`, `due:`), set without a history entry.
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<Vec<String>>"))]
     pub label_ids: Vec<String>,
-    pub due_date: Option<String>,
+    pub due_date: Option<DueDate>,
 }
 
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct UpdateCard {
-    pub title: Option<String>,
+    pub title: Option<CardTitle>,
     pub description: Option<String>,
-    pub position: Option<f64>,
+    pub position: Option<Position>,
     pub list_id: Option<String>,
     pub label_ids: Option<Vec<String>>,
     pub archived: Option<bool>,
     /// `YYYY-MM-DD`; `null` clears it.
     #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub due_date: Option<Option<String>>,
-    pub checklist: Option<Vec<ChecklistItem>>,
+    pub due_date: Option<Option<DueDate>>,
+    pub checklist: Option<Checklist>,
 }
 
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct CreateLabel {
-    pub name: String,
+    pub name: LabelName,
     #[serde(default)]
-    pub color: Option<String>,
+    pub color: Option<HexColor>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -291,9 +297,9 @@ pub struct ReorderLabels {
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct UpdateLabel {
     #[serde(default)]
-    pub name: Option<String>,
+    pub name: Option<LabelName>,
     #[serde(default)]
-    pub color: Option<String>,
+    pub color: Option<HexColor>,
     /// Required (true) when the name matches another label: merging is destructive.
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<bool>"))]
@@ -398,10 +404,10 @@ pub struct UpdateSettings {
     pub last_board_id: Option<Option<String>>,
     /// `null` reverts to the default dir; absent leaves it unchanged.
     #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub data_dir: Option<Option<String>>,
+    pub data_dir: Option<Option<DataDir>>,
     /// Desktop-only: `null` clears the mirror folder; absent leaves it unchanged.
     #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub mirror_dir: Option<Option<String>>,
+    pub mirror_dir: Option<Option<MirrorDir>>,
     /// Desktop-only.
     pub mirror_schedule: Option<MirrorSchedule>,
 }
@@ -409,13 +415,13 @@ pub struct UpdateSettings {
 /// Partial card update; `None` leaves a field unchanged.
 #[derive(Default)]
 pub struct CardPatch<'a> {
-    pub title: Option<&'a str>,
+    pub title: Option<&'a CardTitle>,
     pub description: Option<&'a str>,
-    pub position: Option<f64>,
+    pub position: Option<Position>,
     pub list_id: Option<&'a str>,
     pub label_ids: Option<&'a [String]>,
     pub archived: Option<bool>,
     /// `Some(None)` clears the due date.
-    pub due_date: Option<Option<&'a str>>,
-    pub checklist: Option<Vec<ChecklistItem>>,
+    pub due_date: Option<Option<&'a DueDate>>,
+    pub checklist: Option<Checklist>,
 }

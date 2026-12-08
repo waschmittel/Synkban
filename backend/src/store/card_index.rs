@@ -107,6 +107,7 @@ fn scan(data_dir: &Path, card_id: &str) -> Result<CardLocation, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::valid;
     use crate::store::boards::create_board;
     use crate::store::cards::create_card;
     use crate::store::io::drain_file_ops;
@@ -122,9 +123,9 @@ mod tests {
     #[test]
     fn locate_finds_card_in_list() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let loc = locate(d.path(), &c.id).unwrap();
         assert_eq!(
             loc,
@@ -147,10 +148,10 @@ mod tests {
         // Simulate external sync: cache says one path, but file was moved.
         // Verify-on-read should fall back to scan and update the cache.
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l1 = create_list(d.path(), &b.id, "L1").unwrap();
-        let l2 = create_list(d.path(), &b.id, "L2").unwrap();
-        let c = create_card(d.path(), &l1.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l1 = create_list(d.path(), &b.id, &valid("L1")).unwrap();
+        let l2 = create_list(d.path(), &b.id, &valid("L2")).unwrap();
+        let c = create_card(d.path(), &l1.id, &valid("C")).unwrap();
 
         // Poison: tell index the card lives at a non-existent location.
         record(

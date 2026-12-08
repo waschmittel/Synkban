@@ -206,6 +206,7 @@ fn dir_older_than_grace(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::valid;
     use crate::models::{Attachment, Card};
     use crate::store::attachments::{create_attachment, load_attachments};
     use crate::store::boards::create_board;
@@ -238,9 +239,9 @@ mod tests {
     #[test]
     fn reconcile_removes_orphaned_attachment_dir() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         create_attachment(d.path(), &c.id, "f.txt", "text/plain", b"x").unwrap();
 
         let att_dir = attachment_dir(d.path(), &b.id, &c.id);
@@ -256,9 +257,9 @@ mod tests {
     #[test]
     fn reconcile_keeps_live_card_attachments() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let att = create_attachment(d.path(), &c.id, "f.txt", "text/plain", b"x").unwrap();
         let att_dir = attachment_dir(d.path(), &b.id, &c.id);
         age_all(&att_dir);
@@ -271,9 +272,9 @@ mod tests {
     #[test]
     fn reconcile_removes_binary_without_sidecar() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let att_dir = attachment_dir(d.path(), &b.id, &c.id);
         fs::create_dir_all(&att_dir).unwrap();
         // Partial write: binary only, no sidecar.
@@ -289,9 +290,9 @@ mod tests {
     #[test]
     fn reconcile_skips_recent_partial_files() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let att_dir = attachment_dir(d.path(), &b.id, &c.id);
         fs::create_dir_all(&att_dir).unwrap();
         // Fresh binary without sidecar — looks mid-sync, must be left alone.
@@ -305,9 +306,9 @@ mod tests {
     #[test]
     fn reconcile_skips_corrupt_card_without_aborting_sweep() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         // A corrupt card sitting next to a real orphaned attachment dir.
         fs::write(
             cards_dir(d.path(), &b.id, &l.id).join("broken.json"),
@@ -329,9 +330,9 @@ mod tests {
     #[test]
     fn reconcile_migrates_legacy_card_attachments() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
 
         // Hand-craft a pre-sidecar card: attachment metadata embedded in JSON,
         // binary present, but no sidecar file.

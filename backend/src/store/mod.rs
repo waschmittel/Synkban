@@ -36,5 +36,4 @@ pub use lists::{create_list, delete_list, update_list};
 pub use mirror_snapshot::{
     snapshot_for_mirror, MirrorArchivedCard, MirrorBoard, MirrorList, MirrorSnapshot,
 };
-pub use paths::is_valid_iso_date;
 pub use walk::collect_warnings;

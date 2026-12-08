@@ -1073,6 +1073,328 @@ async fn rejects_empty_titles_invalid_colors_dates_checklists_filenames_and_ids(
     }
 }
 
+// ---- Field rules: validated request types (ADR-0038) ----
+
+/// Sends a raw body (key order kept, unlike `json!`) and returns status + JSON.
+macro_rules! send_raw {
+    ($app:expr, $method:expr, $uri:expr, $body:expr) => {{
+        let req = match $method {
+            "GET" => test::TestRequest::get(),
+            "POST" => test::TestRequest::post(),
+            _ => test::TestRequest::put(),
+        }
+        .uri(&$uri)
+        .insert_header(("content-type", "application/json"))
+        .set_payload($body.to_string())
+        .to_request();
+        let resp = test::call_service(&$app, req).await;
+        let status = resp.status();
+        (status, read_json_body(test::read_body(resp).await))
+    }};
+}
+
+#[actix_web::test]
+async fn field_rules_reject_with_their_message_on_create_and_update() {
+    let dir = TempDir::new().unwrap();
+    let app = test::init_service(make_app!(dir.path())).await;
+    let (bid, lid, cid) = seed_board_list_card!(app);
+    let label: Value = post_json!(
+        app,
+        &format!("/api/boards/{bid}/labels"),
+        json!({ "name": "Bug", "color": "#ABCDEF" })
+    );
+    let label_uri = format!("/api/labels/{}", label["id"].as_str().unwrap());
+    let (board, list, card) = (
+        format!("/api/boards/{bid}"),
+        format!("/api/lists/{lid}"),
+        format!("/api/cards/{cid}"),
+    );
+    let (lists, cards, labels) = (
+        format!("{board}/lists"),
+        format!("{list}/cards"),
+        format!("{board}/labels"),
+    );
+    let dup = r#"[{"id":"a","text":"x","done":false},{"id":"a","text":"y","done":true}]"#;
+    let cases = [
+        (
+            "POST",
+            "/api/boards".to_string(),
+            r#"{"title":" "}"#.to_string(),
+            "board title must not be empty",
+        ),
+        (
+            "PUT",
+            board.clone(),
+            r#"{"title":""}"#.into(),
+            "board title must not be empty",
+        ),
+        (
+            "PUT",
+            board.clone(),
+            r##"{"color":"#abc"}"##.into(),
+            "color must be in #RRGGBB format",
+        ),
+        (
+            "PUT",
+            board.clone(),
+            r#"{"color":"abcdef"}"#.into(),
+            "color must be in #RRGGBB format",
+        ),
+        (
+            "POST",
+            lists.clone(),
+            r#"{"title":"\t"}"#.into(),
+            "list title must not be empty",
+        ),
+        (
+            "PUT",
+            list.clone(),
+            r#"{"title":" "}"#.into(),
+            "list title must not be empty",
+        ),
+        (
+            "POST",
+            cards.clone(),
+            r#"{"title":" \n "}"#.into(),
+            "card title must not be empty",
+        ),
+        (
+            "POST",
+            cards.clone(),
+            r#"{"title":"ok","due_date":"2025-02-29"}"#.into(),
+            "due_date must be in YYYY-MM-DD format",
+        ),
+        (
+            "PUT",
+            card.clone(),
+            r#"{"title":""}"#.into(),
+            "card title must not be empty",
+        ),
+        (
+            "PUT",
+            card.clone(),
+            r#"{"due_date":"2024-13-01"}"#.into(),
+            "due_date must be in YYYY-MM-DD format",
+        ),
+        (
+            "PUT",
+            card.clone(),
+            r#"{"due_date":"+024-01-01"}"#.into(),
+            "due_date must be in YYYY-MM-DD format",
+        ),
+        (
+            "PUT",
+            card.clone(),
+            format!(r#"{{"checklist":{dup}}}"#),
+            "checklist items must have unique non-empty ids and non-empty text",
+        ),
+        (
+            "PUT",
+            card.clone(),
+            r#"{"checklist":[{"id":"a","text":" ","done":false}]}"#.into(),
+            "checklist items must have unique non-empty ids and non-empty text",
+        ),
+        (
+            "POST",
+            labels.clone(),
+            r#"{"name":" "}"#.into(),
+            "label name must not be empty",
+        ),
+        (
+            "POST",
+            labels.clone(),
+            r#"{"name":"ok","color":"red"}"#.into(),
+            "color must be in #RRGGBB format",
+        ),
+        (
+            "PUT",
+            label_uri.clone(),
+            r#"{"name":""}"#.into(),
+            "label name must not be empty",
+        ),
+        (
+            "PUT",
+            label_uri.clone(),
+            r##"{"color":"#ABCDEF0"}"##.into(),
+            "color must be in #RRGGBB format",
+        ),
+        // Type and shape errors: serde's own words, no wrapper or position.
+        (
+            "POST",
+            "/api/boards".into(),
+            "{}".into(),
+            "missing field `title`",
+        ),
+        (
+            "POST",
+            "/api/boards".into(),
+            r#"{"title":42}"#.into(),
+            "invalid type: integer `42`, expected a string",
+        ),
+        (
+            "PUT",
+            list.clone(),
+            r#"{"position":"1"}"#.into(),
+            "invalid type: string \"1\", expected f64",
+        ),
+    ];
+    for (method, uri, body, message) in cases {
+        let (status, json) = send_raw!(app, method, uri, body);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {uri} {body}");
+        assert_eq!(json, json!({ "error": message }), "{method} {uri} {body}");
+    }
+
+    // `?today=` is parsed the same way (QueryConfig).
+    for bad in ["2026-02-30", "", "2026-1-1"] {
+        let (status, json) = send_raw!(app, "GET", format!("/api/boards?today={bad}"), "");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        assert_eq!(
+            json,
+            json!({ "error": "today must be in YYYY-MM-DD format" })
+        );
+    }
+    let (status, json) = send_raw!(app, "POST", format!("{card}/attachments"), "x");
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json, json!({ "error": "missing field `filename`" }));
+
+    // Out-of-range numbers and malformed JSON keep serde's position.
+    let (status, json) = send_raw!(app, "PUT", list, r#"{"position":1e400}"#);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        json["error"]
+            .as_str()
+            .unwrap()
+            .contains("number out of range at line 1"),
+        "{json}"
+    );
+    let (status, json) = send_raw!(app, "POST", "/api/boards", r#"{"title":"#);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let msg = json["error"].as_str().unwrap();
+    assert!(
+        msg.starts_with("Json deserialize error: ") && msg.contains("line 1"),
+        "{msg}"
+    );
+
+    // Nothing was stored; valid edge values pass and keep their spelling.
+    let (_, detail) = send_raw!(app, "GET", board, "");
+    assert_eq!(detail["title"], "B");
+    assert!(detail.get("color").is_none());
+    assert_eq!(detail["lists"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["lists"][0]["cards"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["labels"][0]["color"], "#ABCDEF");
+    let (status, json) = send_raw!(
+        app,
+        "PUT",
+        card,
+        r#"{"title":" padded ","due_date":"2024-02-29","position":-0.5}"#
+    );
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(
+        (&json["title"], &json["due_date"], &json["position"]),
+        (&json!(" padded "), &json!("2024-02-29"), &json!(-0.5))
+    );
+    let (status, json) = send_raw!(app, "PUT", board, r##"{"color":"#aBc09F"}"##);
+    assert_eq!(
+        (status, &json["color"]),
+        (StatusCode::OK, &json!("#aBc09F"))
+    );
+}
+
+#[actix_web::test]
+async fn first_broken_field_in_body_order_wins_and_rules_precede_lookups() {
+    let dir = TempDir::new().unwrap();
+    let app = test::init_service(make_app!(dir.path())).await;
+    let (_, lid, cid) = seed_board_list_card!(app);
+    let card = format!("/api/cards/{cid}");
+    for (body, message) in [
+        (
+            r#"{"due_date":"x","title":" "}"#,
+            "due_date must be in YYYY-MM-DD format",
+        ),
+        (
+            r#"{"title":" ","due_date":"x"}"#,
+            "card title must not be empty",
+        ),
+        (
+            r#"{"checklist":[],"title":"","position":1}"#,
+            "card title must not be empty",
+        ),
+        // The description schema is checked by the store, after parsing.
+        (
+            r#"{"description":"raw","title":" "}"#,
+            "card title must not be empty",
+        ),
+        (
+            r#"{"description":"raw","title":"ok"}"#,
+            "description must be empty or valid ProseMirror JSON",
+        ),
+    ] {
+        let (status, json) = send_raw!(app, "PUT", card, body);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(json["error"], message, "{body}");
+    }
+    let (status, json) = send_raw!(
+        app,
+        "POST",
+        format!("/api/lists/{lid}/cards"),
+        r#"{"due_date":"2026-02-30","title":""}"#
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(json["error"], "due_date must be in YYYY-MM-DD format");
+
+    // A broken field is a 400 even when the target doesn't exist.
+    let missing = "00000000-0000-0000-0000-000000000000";
+    for (method, uri, body, message) in [
+        (
+            "PUT",
+            format!("/api/boards/{missing}"),
+            r#"{"title":" "}"#,
+            "board title must not be empty",
+        ),
+        (
+            "POST",
+            format!("/api/boards/{missing}/lists"),
+            r#"{"title":" "}"#,
+            "list title must not be empty",
+        ),
+        (
+            "PUT",
+            format!("/api/lists/{missing}"),
+            r#"{"title":" "}"#,
+            "list title must not be empty",
+        ),
+        (
+            "POST",
+            format!("/api/lists/{missing}/cards"),
+            r#"{"title":" "}"#,
+            "card title must not be empty",
+        ),
+        (
+            "PUT",
+            format!("/api/cards/{missing}"),
+            r#"{"due_date":"x"}"#,
+            "due_date must be in YYYY-MM-DD format",
+        ),
+        (
+            "PUT",
+            format!("/api/labels/{missing}"),
+            r#"{"color":"x"}"#,
+            "color must be in #RRGGBB format",
+        ),
+    ] {
+        let (status, json) = send_raw!(app, method, uri, body);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {uri}");
+        assert_eq!(json["error"], message, "{method} {uri}");
+    }
+    let (status, _) = send_raw!(
+        app,
+        "PUT",
+        format!("/api/lists/{missing}"),
+        r#"{"title":"ok"}"#
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 // ---- Host/Origin guard (ADR-0034) ----
 
 /// All routes behind the web-mode guard with the given allow-list.
@@ -1493,6 +1815,41 @@ fn settings_choices_reject_unknown_values_and_tolerate_hand_edits() {
     });
 }
 
+// -- Settings folders are trimmed, non-blank `fields` types (ADR-0038) --
+
+#[::core::prelude::v1::test]
+fn settings_dirs_must_not_be_blank_and_are_trimmed() {
+    let _lock = CONFIG_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = TempDir::new().unwrap();
+    let cfg_dir = root.path().join("cfg");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    let _env_guard = ConfigEnvGuard::set(&cfg_dir);
+
+    actix_web::rt::System::new().block_on(async move {
+        let app = test::init_service(make_app!(root.path())).await;
+        for (body, message) in [
+            (r#"{"data_dir":" \t"}"#, "data_dir must not be empty"),
+            // Parsed before the Web Mode check (was: "only configurable in Desktop Mode").
+            (r#"{"mirror_dir":""}"#, "mirror_dir must not be empty"),
+        ] {
+            let (status, json) = send_raw!(app, "PUT", "/api/settings", body);
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(json["error"], message, "{body}");
+        }
+        assert!(!cfg_dir.join("synkban.toml").exists());
+        let (status, json) = send_raw!(
+            app,
+            "PUT",
+            "/api/settings",
+            r#"{"data_dir":"  /srv/synkban \n"}"#
+        );
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["configured_data_dir"], "/srv/synkban");
+        let (_, json) = send_raw!(app, "PUT", "/api/settings", r#"{"data_dir":null}"#);
+        assert!(json["configured_data_dir"].is_null());
+    });
+}
+
 // -- Card JSON matches the generated `Card` type: no `history` (ADR-0005, ADR-0037) --
 
 #[actix_web::test]
@@ -1565,9 +1922,12 @@ async fn cli_export_writes_mirror_and_rejects_overlap() {
     std::fs::create_dir_all(&data).unwrap();
     std::fs::create_dir_all(&cfg).unwrap();
 
-    let b = synkban::store::create_board(&data, "CLI Board").unwrap();
-    let l = synkban::store::create_list(&data, &b.id, "Inbox").unwrap();
-    synkban::store::create_card(&data, &l.id, "Exported card").unwrap();
+    let b =
+        synkban::store::create_board(&data, &"CLI Board".to_string().try_into().unwrap()).unwrap();
+    let l = synkban::store::create_list(&data, &b.id, &"Inbox".to_string().try_into().unwrap())
+        .unwrap();
+    let title = "Exported card".to_string().try_into().unwrap();
+    synkban::store::create_card(&data, &l.id, &title).unwrap();
 
     let bin = env!("CARGO_BIN_EXE_synkban");
 

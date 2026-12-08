@@ -7,7 +7,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::errors::AppError;
-use crate::models::{Card, CardContent, CardHistory, CardPatch, ChecklistItem, HistoryEntry};
+use crate::fields::{CardTitle, DueDate};
+use crate::models::{Card, CardContent, CardHistory, CardPatch, HistoryEntry};
 use crate::store::attachments::{load_attachments, move_card_attachments};
 use crate::store::card_index::{self, CardLocation};
 use crate::store::io::{
@@ -232,7 +233,7 @@ pub fn get_card_history(data_dir: &Path, card_id: &str) -> Result<CardHistory, A
     Ok(CardHistory { current, entries })
 }
 
-pub fn create_card(data_dir: &Path, list_id: &str, title: &str) -> Result<Card, AppError> {
+pub fn create_card(data_dir: &Path, list_id: &str, title: &CardTitle) -> Result<Card, AppError> {
     create_card_with(data_dir, list_id, title, &[], None)
 }
 
@@ -240,14 +241,10 @@ pub fn create_card(data_dir: &Path, list_id: &str, title: &str) -> Result<Card, 
 pub fn create_card_with(
     data_dir: &Path,
     list_id: &str,
-    title: &str,
+    title: &CardTitle,
     label_ids: &[String],
-    due_date: Option<&str>,
+    due_date: Option<&DueDate>,
 ) -> Result<Card, AppError> {
-    check_non_empty(title, "card title")?;
-    if let Some(d) = due_date {
-        check_due_date(d)?;
-    }
     let board_id = find_board_for_list(data_dir, list_id)?;
     let id = uuid::Uuid::new_v4().to_string();
     let max_pos = max_position(data_dir, &board_id, list_id)?;
@@ -267,7 +264,7 @@ pub fn create_card_with(
         archived: false,
         archived_at: None,
         attachments: Vec::new(),
-        due_date: due_date.map(str::to_string),
+        due_date: due_date.map(|d| d.to_string()),
         checklist: Vec::new(),
         history: Vec::new(),
     };
@@ -360,7 +357,6 @@ fn apply_patch(
         checklist,
     } = patch;
     if let Some(t) = title {
-        check_non_empty(t, "card title")?;
         card.title = t.to_string();
     }
     if let Some(d) = description {
@@ -371,8 +367,7 @@ fn apply_patch(
         refresh_description_text(card);
     }
     if let Some(p) = position {
-        check_position(p)?;
-        card.position = p;
+        card.position = *p;
     }
     if let Some(ids) = label_ids {
         card.label_ids = ids.to_vec();
@@ -381,28 +376,12 @@ fn apply_patch(
         set_archived(&mut card.archived, &mut card.archived_at, a);
     }
     if let Some(dd) = due_date {
-        if let Some(d) = dd {
-            check_due_date(d)?;
-        }
-        card.due_date = dd.map(str::to_string);
+        card.due_date = dd.map(|d| d.to_string());
     }
     if let Some(items) = checklist {
-        check_checklist(&items)?;
-        card.checklist = items;
+        card.checklist = items.into_inner();
     }
     Ok(())
-}
-
-fn check_checklist(items: &[ChecklistItem]) -> Result<(), AppError> {
-    let mut seen = HashSet::with_capacity(items.len());
-    let valid = items.iter().all(|item| {
-        !item.id.trim().is_empty() && !item.text.trim().is_empty() && seen.insert(&item.id)
-    });
-    valid.then_some(()).ok_or_else(|| {
-        AppError::BadRequest(
-            "checklist items must have unique non-empty ids and non-empty text".into(),
-        )
-    })
 }
 
 /// The card's content before an edit, for `record_history`.
@@ -529,6 +508,7 @@ pub fn get_archived_cards(data_dir: &Path, board_id: &str) -> Result<Vec<Card>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::{valid, Checklist, Position};
     use crate::models::ChecklistItem;
     use crate::store::attachments::create_attachment;
     use crate::store::boards::{create_board, get_board};
@@ -562,9 +542,9 @@ mod tests {
     #[test]
     fn create_card_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l = create_list(d.path(), &b.id, "List").unwrap();
-        let c = create_card(d.path(), &l.id, "Task").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("List")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("Task")).unwrap();
         assert_eq!(c.title, "Task");
         assert_eq!(c.list_id, l.id);
         assert_eq!(c.position, 1.0);
@@ -578,11 +558,11 @@ mod tests {
     #[test]
     fn create_card_position_increments() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let l = create_list(d.path(), &b.id, "List").unwrap();
-        let c1 = create_card(d.path(), &l.id, "A").unwrap();
-        let c2 = create_card(d.path(), &l.id, "B").unwrap();
-        let c3 = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("List")).unwrap();
+        let c1 = create_card(d.path(), &l.id, &valid("A")).unwrap();
+        let c2 = create_card(d.path(), &l.id, &valid("B")).unwrap();
+        let c3 = create_card(d.path(), &l.id, &valid("C")).unwrap();
         assert_eq!(c1.position, 1.0);
         assert_eq!(c2.position, 2.0);
         assert_eq!(c3.position, 3.0);
@@ -591,21 +571,21 @@ mod tests {
     #[test]
     fn create_card_list_not_found() {
         let d = tmp();
-        let err = create_card(d.path(), "fake", "Card").unwrap_err();
+        let err = create_card(d.path(), "fake", &valid("Card")).unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
     }
 
     #[test]
     fn update_card_title() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "Old").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("Old")).unwrap();
         let updated = update_card(
             d.path(),
             &c.id,
             CardPatch {
-                title: Some("New"),
+                title: Some(&valid("New")),
                 ..Default::default()
             },
         )
@@ -616,9 +596,9 @@ mod tests {
     #[test]
     fn update_card_description() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let doc = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"desc"}]}]}"#;
         let updated = update_card(
             d.path(),
@@ -635,14 +615,14 @@ mod tests {
     #[test]
     fn update_card_position() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let updated = update_card(
             d.path(),
             &c.id,
             CardPatch {
-                position: Some(5.5),
+                position: Some(Position::try_from(5.5).unwrap()),
                 ..Default::default()
             },
         )
@@ -654,11 +634,15 @@ mod tests {
     fn update_card_label_ids() {
         use crate::store::labels::create_label;
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
-        let l1 = create_label(d.path(), &b.id, "One", None).unwrap().0;
-        let l2 = create_label(d.path(), &b.id, "Two", None).unwrap().0;
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
+        let l1 = create_label(d.path(), &b.id, &valid("One"), None)
+            .unwrap()
+            .0;
+        let l2 = create_label(d.path(), &b.id, &valid("Two"), None)
+            .unwrap()
+            .0;
         let ids = vec![l1.id.clone(), l2.id.clone()];
         let updated = update_card(
             d.path(),
@@ -675,9 +659,9 @@ mod tests {
     #[test]
     fn update_card_archive_and_restore() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
 
         let updated = update_card(
             d.path(),
@@ -709,9 +693,9 @@ mod tests {
     #[test]
     fn archive_sets_archived_at_and_restore_clears_it() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         assert!(c.archived_at.is_none());
 
         let archived = update_card(
@@ -740,10 +724,10 @@ mod tests {
     #[test]
     fn get_archived_cards_sorted_descending_by_archival_date() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c1 = create_card(d.path(), &l.id, "First").unwrap();
-        let c2 = create_card(d.path(), &l.id, "Second").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c1 = create_card(d.path(), &l.id, &valid("First")).unwrap();
+        let c2 = create_card(d.path(), &l.id, &valid("Second")).unwrap();
 
         update_card(
             d.path(),
@@ -774,14 +758,14 @@ mod tests {
     #[test]
     fn update_card_due_date_set() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let updated = update_card(
             d.path(),
             &c.id,
             CardPatch {
-                due_date: Some(Some("2024-06-15")),
+                due_date: Some(Some(&valid("2024-06-15"))),
                 ..Default::default()
             },
         )
@@ -792,14 +776,14 @@ mod tests {
     #[test]
     fn update_card_due_date_clear() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         update_card(
             d.path(),
             &c.id,
             CardPatch {
-                due_date: Some(Some("2024-06-15")),
+                due_date: Some(Some(&valid("2024-06-15"))),
                 ..Default::default()
             },
         )
@@ -819,14 +803,14 @@ mod tests {
     #[test]
     fn update_card_due_date_omit_leaves_unchanged() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         update_card(
             d.path(),
             &c.id,
             CardPatch {
-                due_date: Some(Some("2024-06-15")),
+                due_date: Some(Some(&valid("2024-06-15"))),
                 ..Default::default()
             },
         )
@@ -835,7 +819,7 @@ mod tests {
             d.path(),
             &c.id,
             CardPatch {
-                title: Some("New Title"),
+                title: Some(&valid("New Title")),
                 ..Default::default()
             },
         )
@@ -846,9 +830,9 @@ mod tests {
     #[test]
     fn update_card_checklist_replaces_items() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let items = vec![
             ChecklistItem {
                 id: "i1".into(),
@@ -865,7 +849,7 @@ mod tests {
             d.path(),
             &c.id,
             CardPatch {
-                checklist: Some(items),
+                checklist: Some(Checklist::try_from(items).unwrap()),
                 ..Default::default()
             },
         )
@@ -879,7 +863,7 @@ mod tests {
             d.path(),
             &c.id,
             CardPatch {
-                title: Some("New"),
+                title: Some(&valid("New")),
                 ..Default::default()
             },
         )
@@ -891,7 +875,7 @@ mod tests {
             d.path(),
             &c.id,
             CardPatch {
-                checklist: Some(Vec::new()),
+                checklist: Some(Checklist::try_from(Vec::new()).unwrap()),
                 ..Default::default()
             },
         )
@@ -903,11 +887,15 @@ mod tests {
     fn update_card_prunes_dead_label_ids_on_save() {
         use crate::store::labels::{create_label, delete_label};
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
-        let keep = create_label(d.path(), &b.id, "Keep", None).unwrap().0;
-        let gone = create_label(d.path(), &b.id, "Gone", None).unwrap().0;
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
+        let keep = create_label(d.path(), &b.id, &valid("Keep"), None)
+            .unwrap()
+            .0;
+        let gone = create_label(d.path(), &b.id, &valid("Gone"), None)
+            .unwrap()
+            .0;
 
         update_card(
             d.path(),
@@ -927,7 +915,7 @@ mod tests {
             d.path(),
             &c.id,
             CardPatch {
-                title: Some("C2"),
+                title: Some(&valid("C2")),
                 ..Default::default()
             },
         )
@@ -938,10 +926,10 @@ mod tests {
     #[test]
     fn update_card_move_between_lists() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l1 = create_list(d.path(), &b.id, "L1").unwrap();
-        let l2 = create_list(d.path(), &b.id, "L2").unwrap();
-        let c = create_card(d.path(), &l1.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l1 = create_list(d.path(), &b.id, &valid("L1")).unwrap();
+        let l2 = create_list(d.path(), &b.id, &valid("L2")).unwrap();
+        let c = create_card(d.path(), &l1.id, &valid("C")).unwrap();
 
         let moved = update_card(
             d.path(),
@@ -964,11 +952,11 @@ mod tests {
     #[test]
     fn move_card_across_boards_relocates_attachments() {
         let d = tmp();
-        let b1 = create_board(d.path(), "B1").unwrap();
-        let b2 = create_board(d.path(), "B2").unwrap();
-        let l1 = create_list(d.path(), &b1.id, "L1").unwrap();
-        let l2 = create_list(d.path(), &b2.id, "L2").unwrap();
-        let c = create_card(d.path(), &l1.id, "C").unwrap();
+        let b1 = create_board(d.path(), &valid("B1")).unwrap();
+        let b2 = create_board(d.path(), &valid("B2")).unwrap();
+        let l1 = create_list(d.path(), &b1.id, &valid("L1")).unwrap();
+        let l2 = create_list(d.path(), &b2.id, &valid("L2")).unwrap();
+        let c = create_card(d.path(), &l1.id, &valid("C")).unwrap();
         let att = create_attachment(d.path(), &c.id, "f.txt", "text/plain", b"x").unwrap();
 
         let from_dir = attachment_dir(d.path(), &b1.id, &c.id);
@@ -1004,7 +992,7 @@ mod tests {
             d.path(),
             "fake",
             CardPatch {
-                title: Some("X"),
+                title: Some(&valid("X")),
                 ..Default::default()
             },
         )
@@ -1015,9 +1003,9 @@ mod tests {
     #[test]
     fn delete_card_must_be_archived() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let err = delete_card(d.path(), &c.id).unwrap_err();
         assert!(matches!(err, AppError::BadRequest(_)));
     }
@@ -1025,9 +1013,9 @@ mod tests {
     #[test]
     fn delete_card_archived() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         update_card(
             d.path(),
             &c.id,
@@ -1044,9 +1032,9 @@ mod tests {
     #[test]
     fn delete_card_cleans_attachments() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         create_attachment(d.path(), &c.id, "test.txt", "text/plain", b"hello").unwrap();
         let att_dir = attachment_dir(d.path(), &b.id, &c.id);
         assert!(att_dir.exists());
@@ -1067,9 +1055,9 @@ mod tests {
     #[test]
     fn delete_card_orphaned() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         delete_list(d.path(), &l.id).unwrap();
         assert_eq!(get_archived_cards(d.path(), &b.id).unwrap().len(), 1);
 
@@ -1080,11 +1068,11 @@ mod tests {
     #[test]
     fn get_archived_cards_includes_orphaned() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l1 = create_list(d.path(), &b.id, "L1").unwrap();
-        let l2 = create_list(d.path(), &b.id, "L2").unwrap();
-        let c1 = create_card(d.path(), &l1.id, "InList").unwrap();
-        let _c2 = create_card(d.path(), &l2.id, "Orphaned").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l1 = create_list(d.path(), &b.id, &valid("L1")).unwrap();
+        let l2 = create_list(d.path(), &b.id, &valid("L2")).unwrap();
+        let c1 = create_card(d.path(), &l1.id, &valid("InList")).unwrap();
+        let _c2 = create_card(d.path(), &l2.id, &valid("Orphaned")).unwrap();
 
         update_card(
             d.path(),
@@ -1103,12 +1091,12 @@ mod tests {
     #[test]
     fn restore_orphaned_card_requires_list_id() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         delete_list(d.path(), &l.id).unwrap();
 
-        let l2 = create_list(d.path(), &b.id, "L2").unwrap();
+        let l2 = create_list(d.path(), &b.id, &valid("L2")).unwrap();
         let err = update_card(
             d.path(),
             &c.id,
@@ -1141,9 +1129,9 @@ mod tests {
     #[test]
     fn delete_orphaned_card_removes_archived_cards_dir() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         delete_list(d.path(), &l.id).unwrap();
 
         let arch_dir = archived_cards_dir(d.path(), &b.id);
@@ -1155,10 +1143,10 @@ mod tests {
     #[test]
     fn archived_cards_dir_kept_with_remaining_orphans() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c1 = create_card(d.path(), &l.id, "C1").unwrap();
-        let _c2 = create_card(d.path(), &l.id, "C2").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c1 = create_card(d.path(), &l.id, &valid("C1")).unwrap();
+        let _c2 = create_card(d.path(), &l.id, &valid("C2")).unwrap();
         delete_list(d.path(), &l.id).unwrap();
 
         let arch_dir = archived_cards_dir(d.path(), &b.id);
@@ -1170,11 +1158,11 @@ mod tests {
     #[test]
     fn restore_orphaned_card_removes_archived_cards_dir() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         delete_list(d.path(), &l.id).unwrap();
-        let l2 = create_list(d.path(), &b.id, "L2").unwrap();
+        let l2 = create_list(d.path(), &b.id, &valid("L2")).unwrap();
 
         let arch_dir = archived_cards_dir(d.path(), &b.id);
         assert!(arch_dir.exists());
@@ -1195,9 +1183,9 @@ mod tests {
 
     fn card_with_list() -> (TempDir, String) {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "first").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("first")).unwrap();
         (d, c.id)
     }
 
@@ -1206,7 +1194,7 @@ mod tests {
             d,
             id,
             CardPatch {
-                title: Some(t),
+                title: Some(&valid(t)),
                 ..Default::default()
             },
         )
@@ -1238,7 +1226,7 @@ mod tests {
             d.path(),
             &id,
             CardPatch {
-                position: Some(5.0),
+                position: Some(Position::try_from(5.0).unwrap()),
                 archived: Some(true),
                 ..Default::default()
             },
@@ -1258,12 +1246,15 @@ mod tests {
             &id,
             CardPatch {
                 description: Some(doc),
-                due_date: Some(Some("2030-01-02")),
-                checklist: Some(vec![ChecklistItem {
-                    id: "i".into(),
-                    text: "t".into(),
-                    done: false,
-                }]),
+                due_date: Some(Some(&valid("2030-01-02"))),
+                checklist: Some(
+                    Checklist::try_from(vec![ChecklistItem {
+                        id: "i".into(),
+                        text: "t".into(),
+                        done: false,
+                    }])
+                    .unwrap(),
+                ),
                 ..Default::default()
             },
         )

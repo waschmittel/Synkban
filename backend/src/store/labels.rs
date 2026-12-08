@@ -4,11 +4,12 @@
 use std::path::Path;
 
 use crate::errors::AppError;
+use crate::fields::{HexColor, LabelName};
 use crate::models::{CardPatch, Label};
 use crate::store::boards::{read_board_file, write_board_file, BoardFile};
 use crate::store::cards::update_card;
 use crate::store::io::{is_gone, read_json, warn_skip};
-use crate::store::paths::{board_json, check_hex_color, check_id, check_non_empty};
+use crate::store::paths::{board_json, check_id};
 use crate::store::walk;
 
 /// Distinct pastel colors for labels, arranged for max visual separation on sequential assignment.
@@ -53,19 +54,15 @@ fn same_label<'a>(labels: &'a [Label], name: &str, except: &str) -> Option<&'a L
 pub fn create_label(
     data_dir: &Path,
     board_id: &str,
-    name: &str,
-    color: Option<&str>,
+    name: &LabelName,
+    color: Option<&HexColor>,
 ) -> Result<(Label, bool), AppError> {
-    check_non_empty(name, "label name")?;
-    if let Some(hex) = color {
-        check_hex_color(hex)?;
-    }
     let mut bf = read_board_file(data_dir, board_id)?;
     if let Some(existing) = same_label(&bf.labels, name, "") {
         return Ok((existing.clone(), false));
     }
     let color = color
-        .map(str::to_string)
+        .map(|hex| hex.to_string())
         .unwrap_or_else(|| LABEL_COLORS[bf.labels.len() % LABEL_COLORS.len()].to_string());
     let label = Label {
         id: uuid::Uuid::new_v4().to_string(),
@@ -81,8 +78,8 @@ pub fn update_label(
     data_dir: &Path,
     board_id: &str,
     label_id: &str,
-    name: Option<&str>,
-    color: Option<&str>,
+    name: Option<&LabelName>,
+    color: Option<&HexColor>,
     merge: bool,
 ) -> Result<Label, AppError> {
     check_id(label_id)?;
@@ -90,12 +87,6 @@ pub fn update_label(
         return Err(AppError::BadRequest(
             "label name or color must be provided".into(),
         ));
-    }
-    if let Some(n) = name {
-        check_non_empty(n, "label name")?;
-    }
-    if let Some(hex) = color {
-        check_hex_color(hex)?;
     }
     let mut bf = read_board_file(data_dir, board_id)?;
     if !bf.labels.iter().any(|l| l.id == label_id) {
@@ -216,8 +207,8 @@ fn find_board_for_label(data_dir: &Path, label_id: &str) -> Result<String, AppEr
 pub fn update_label_by_id(
     data_dir: &Path,
     label_id: &str,
-    name: Option<&str>,
-    color: Option<&str>,
+    name: Option<&LabelName>,
+    color: Option<&HexColor>,
     merge: bool,
 ) -> Result<Label, AppError> {
     let board_id = find_board_for_label(data_dir, label_id)?;
@@ -232,6 +223,7 @@ pub fn delete_label_by_id(data_dir: &Path, label_id: &str) -> Result<(), AppErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::valid;
     use crate::store::boards::{create_board, get_board};
     use crate::store::io::drain_file_ops;
     use tempfile::TempDir;
@@ -245,8 +237,10 @@ mod tests {
     #[test]
     fn create_label_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let label = create_label(d.path(), &b.id, "Bug", None).unwrap().0;
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let label = create_label(d.path(), &b.id, &valid("Bug"), None)
+            .unwrap()
+            .0;
         assert_eq!(label.name, "Bug");
         assert_eq!(label.color, "#ffb3b3");
         assert!(!label.id.is_empty());
@@ -255,22 +249,20 @@ mod tests {
     #[test]
     fn create_label_with_custom_color() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let label = create_label(d.path(), &b.id, "Urgent", Some("#1d4ed8"))
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let label = create_label(d.path(), &b.id, &valid("Urgent"), Some(&valid("#1d4ed8")))
             .unwrap()
             .0;
         assert_eq!(label.color, "#1d4ed8");
-        let err = create_label(d.path(), &b.id, "Bad", Some("red")).unwrap_err();
-        assert!(matches!(err, AppError::BadRequest(_)));
     }
 
     #[test]
     fn create_label_color_cycling() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
         let mut colors = Vec::new();
         for i in 0..13 {
-            let label = create_label(d.path(), &b.id, &format!("L{i}"), None)
+            let label = create_label(d.path(), &b.id, &valid(&format!("L{i}")), None)
                 .unwrap()
                 .0;
             colors.push(label.color);
@@ -284,17 +276,26 @@ mod tests {
     #[test]
     fn create_label_board_not_found() {
         let d = tmp();
-        let err = create_label(d.path(), "fake", "Bug", None).unwrap_err();
+        let err = create_label(d.path(), "fake", &valid("Bug"), None).unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
     }
 
     #[test]
     fn update_label_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let label = create_label(d.path(), &b.id, "Bug", None).unwrap().0;
-        let updated =
-            update_label(d.path(), &b.id, &label.id, Some("Feature"), None, false).unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let label = create_label(d.path(), &b.id, &valid("Bug"), None)
+            .unwrap()
+            .0;
+        let updated = update_label(
+            d.path(),
+            &b.id,
+            &label.id,
+            Some(&valid("Feature")),
+            None,
+            false,
+        )
+        .unwrap();
         assert_eq!(updated.name, "Feature");
         assert_eq!(updated.id, label.id);
         assert_eq!(updated.color, label.color);
@@ -303,12 +304,21 @@ mod tests {
     #[test]
     fn update_label_color_and_validation() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let label = create_label(d.path(), &b.id, "Bug", None).unwrap().0;
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let label = create_label(d.path(), &b.id, &valid("Bug"), None)
+            .unwrap()
+            .0;
 
         // Color-only update keeps name.
-        let updated =
-            update_label(d.path(), &b.id, &label.id, None, Some("#1d4ed8"), false).unwrap();
+        let updated = update_label(
+            d.path(),
+            &b.id,
+            &label.id,
+            None,
+            Some(&valid("#1d4ed8")),
+            false,
+        )
+        .unwrap();
         assert_eq!(updated.name, "Bug");
         assert_eq!(updated.color, "#1d4ed8");
         assert_eq!(
@@ -321,17 +331,13 @@ mod tests {
             d.path(),
             &b.id,
             &label.id,
-            Some("Critical"),
-            Some("#7f1d1d"),
+            Some(&valid("Critical")),
+            Some(&valid("#7f1d1d")),
             false,
         )
         .unwrap();
         assert_eq!(both.name, "Critical");
         assert_eq!(both.color, "#7f1d1d");
-
-        // Invalid hex rejected.
-        let err = update_label(d.path(), &b.id, &label.id, None, Some("#fff"), false).unwrap_err();
-        assert!(matches!(err, AppError::BadRequest(_)));
 
         // Neither name nor color rejected.
         let err = update_label(d.path(), &b.id, &label.id, None, None, false).unwrap_err();
@@ -350,17 +356,17 @@ mod tests {
     #[test]
     fn create_label_reuses_a_same_named_one() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let (first, created) = create_label(d.path(), &b.id, "In Progress", None).unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let (first, created) = create_label(d.path(), &b.id, &valid("In Progress"), None).unwrap();
         assert!(created);
-        let (again, created) = create_label(d.path(), &b.id, "in-progress", None).unwrap();
+        let (again, created) = create_label(d.path(), &b.id, &valid("in-progress"), None).unwrap();
         assert!(!created);
         assert_eq!(again.id, first.id);
         assert_eq!(again.name, "In Progress");
         assert_eq!(get_board(d.path(), &b.id).unwrap().labels.len(), 1);
         // Names without letters never match each other.
-        create_label(d.path(), &b.id, "-", None).unwrap();
-        assert!(create_label(d.path(), &b.id, "--", None).unwrap().1);
+        create_label(d.path(), &b.id, &valid("-"), None).unwrap();
+        assert!(create_label(d.path(), &b.id, &valid("--"), None).unwrap().1);
     }
 
     #[test]
@@ -369,12 +375,18 @@ mod tests {
         use crate::store::cards::{create_card, get_card_history, update_card};
         use crate::store::lists::create_list;
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let other = create_board(d.path(), "Other").unwrap();
-        let keep = create_label(d.path(), &b.id, "Bug", None).unwrap().0;
-        let gone = create_label(d.path(), &b.id, "Defect", None).unwrap().0;
-        let extra = create_label(d.path(), &b.id, "Extra", None).unwrap().0;
-        let l = create_list(d.path(), &b.id, "L").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let other = create_board(d.path(), &valid("Other")).unwrap();
+        let keep = create_label(d.path(), &b.id, &valid("Bug"), None)
+            .unwrap()
+            .0;
+        let gone = create_label(d.path(), &b.id, &valid("Defect"), None)
+            .unwrap()
+            .0;
+        let extra = create_label(d.path(), &b.id, &valid("Extra"), None)
+            .unwrap()
+            .0;
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
         let set = |card: &str, ids: &[String], archived: Option<bool>| {
             let patch = CardPatch {
                 label_ids: Some(ids),
@@ -383,27 +395,29 @@ mod tests {
             };
             update_card(d.path(), card, patch).unwrap();
         };
-        let only_gone = create_card(d.path(), &l.id, "only gone").unwrap();
+        let only_gone = create_card(d.path(), &l.id, &valid("only gone")).unwrap();
         set(&only_gone.id, &[extra.id.clone(), gone.id.clone()], None);
-        let both = create_card(d.path(), &l.id, "both").unwrap();
+        let both = create_card(d.path(), &l.id, &valid("both")).unwrap();
         set(&both.id, &[gone.id.clone(), keep.id.clone()], None);
-        let archived = create_card(d.path(), &l.id, "archived").unwrap();
+        let archived = create_card(d.path(), &l.id, &valid("archived")).unwrap();
         set(&archived.id, std::slice::from_ref(&gone.id), Some(true));
-        let untouched = create_card(d.path(), &l.id, "untouched").unwrap();
+        let untouched = create_card(d.path(), &l.id, &valid("untouched")).unwrap();
         set(&untouched.id, std::slice::from_ref(&extra.id), None);
         // Another board's same-named label is not a merge target.
-        create_label(d.path(), &other.id, "bug", None).unwrap();
+        create_label(d.path(), &other.id, &valid("bug"), None).unwrap();
         let history = |id: &str| get_card_history(d.path(), id).unwrap().entries.len();
         let untouched_history = history(&untouched.id);
         let both_history = history(&both.id);
 
         // Without the flag: refused, nothing changes.
-        let err = update_label(d.path(), &b.id, &gone.id, Some("BUG"), None, false).unwrap_err();
+        let err =
+            update_label(d.path(), &b.id, &gone.id, Some(&valid("BUG")), None, false).unwrap_err();
         assert!(matches!(err, AppError::Conflict(_)));
         assert_eq!(get_board(d.path(), &b.id).unwrap().labels.len(), 3);
         assert_eq!(history(&both.id), both_history);
 
-        let merged = update_label(d.path(), &b.id, &gone.id, Some("BUG"), None, true).unwrap();
+        let merged =
+            update_label(d.path(), &b.id, &gone.id, Some(&valid("BUG")), None, true).unwrap();
         assert_eq!(merged.id, keep.id);
         assert_eq!(merged.name, "BUG");
         assert_eq!(merged.color, keep.color);
@@ -436,12 +450,19 @@ mod tests {
     #[test]
     fn renaming_a_label_to_its_own_variant_is_a_plain_rename() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let label = create_label(d.path(), &b.id, "in progress", None)
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let label = create_label(d.path(), &b.id, &valid("in progress"), None)
             .unwrap()
             .0;
-        let updated =
-            update_label(d.path(), &b.id, &label.id, Some("In-Progress"), None, false).unwrap();
+        let updated = update_label(
+            d.path(),
+            &b.id,
+            &label.id,
+            Some(&valid("In-Progress")),
+            None,
+            false,
+        )
+        .unwrap();
         assert_eq!(updated.id, label.id);
         assert_eq!(get_board(d.path(), &b.id).unwrap().labels.len(), 1);
     }
@@ -449,16 +470,19 @@ mod tests {
     #[test]
     fn update_label_not_found() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let err = update_label(d.path(), &b.id, "fake", Some("X"), None, false).unwrap_err();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let err =
+            update_label(d.path(), &b.id, "fake", Some(&valid("X")), None, false).unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
     }
 
     #[test]
     fn delete_label_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let label = create_label(d.path(), &b.id, "Bug", None).unwrap().0;
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let label = create_label(d.path(), &b.id, &valid("Bug"), None)
+            .unwrap()
+            .0;
         delete_label(d.path(), &b.id, &label.id).unwrap();
         assert!(get_board(d.path(), &b.id).unwrap().labels.is_empty());
     }
@@ -466,7 +490,7 @@ mod tests {
     #[test]
     fn delete_label_not_found() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
         let err = delete_label(d.path(), &b.id, "fake").unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
     }
@@ -474,11 +498,13 @@ mod tests {
     #[test]
     fn update_label_by_id_scans_boards() {
         let d = tmp();
-        let _b1 = create_board(d.path(), "Board 1").unwrap();
-        let b2 = create_board(d.path(), "Board 2").unwrap();
-        let label = create_label(d.path(), &b2.id, "Original", None).unwrap().0;
+        let _b1 = create_board(d.path(), &valid("Board 1")).unwrap();
+        let b2 = create_board(d.path(), &valid("Board 2")).unwrap();
+        let label = create_label(d.path(), &b2.id, &valid("Original"), None)
+            .unwrap()
+            .0;
         let updated =
-            update_label_by_id(d.path(), &label.id, Some("Renamed"), None, false).unwrap();
+            update_label_by_id(d.path(), &label.id, Some(&valid("Renamed")), None, false).unwrap();
         assert_eq!(updated.name, "Renamed");
     }
 
@@ -487,9 +513,11 @@ mod tests {
         use crate::store::paths::board_dir;
         use std::fs;
         let d = tmp();
-        let corrupt = create_board(d.path(), "Corrupt").unwrap();
-        let b2 = create_board(d.path(), "Good").unwrap();
-        let label = create_label(d.path(), &b2.id, "Bug", None).unwrap().0;
+        let corrupt = create_board(d.path(), &valid("Corrupt")).unwrap();
+        let b2 = create_board(d.path(), &valid("Good")).unwrap();
+        let label = create_label(d.path(), &b2.id, &valid("Bug"), None)
+            .unwrap()
+            .0;
         // A corrupt board.json must not stop us finding the label's real owner.
         fs::write(
             board_dir(d.path(), &corrupt.id).join("board.json"),
@@ -497,16 +525,18 @@ mod tests {
         )
         .unwrap();
         let updated =
-            update_label_by_id(d.path(), &label.id, Some("Renamed"), None, false).unwrap();
+            update_label_by_id(d.path(), &label.id, Some(&valid("Renamed")), None, false).unwrap();
         assert_eq!(updated.name, "Renamed");
     }
 
     #[test]
     fn delete_label_by_id_scans_boards() {
         let d = tmp();
-        let _b1 = create_board(d.path(), "Board 1").unwrap();
-        let b2 = create_board(d.path(), "Board 2").unwrap();
-        let label = create_label(d.path(), &b2.id, "Bug", None).unwrap().0;
+        let _b1 = create_board(d.path(), &valid("Board 1")).unwrap();
+        let b2 = create_board(d.path(), &valid("Board 2")).unwrap();
+        let label = create_label(d.path(), &b2.id, &valid("Bug"), None)
+            .unwrap()
+            .0;
         delete_label_by_id(d.path(), &label.id).unwrap();
         assert!(get_board(d.path(), &b2.id).unwrap().labels.is_empty());
     }
@@ -514,10 +544,10 @@ mod tests {
     #[test]
     fn reorder_labels_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        let a = create_label(d.path(), &b.id, "A", None).unwrap().0;
-        let bb = create_label(d.path(), &b.id, "B", None).unwrap().0;
-        let c = create_label(d.path(), &b.id, "C", None).unwrap().0;
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let a = create_label(d.path(), &b.id, &valid("A"), None).unwrap().0;
+        let bb = create_label(d.path(), &b.id, &valid("B"), None).unwrap().0;
+        let c = create_label(d.path(), &b.id, &valid("C"), None).unwrap().0;
         // C first, B second; A unlisted -> last. Unknown id ignored.
         reorder_labels(
             d.path(),
@@ -558,9 +588,9 @@ mod tests {
     #[test]
     fn labels_in_board_detail() {
         let d = tmp();
-        let b = create_board(d.path(), "Board").unwrap();
-        create_label(d.path(), &b.id, "Bug", None).unwrap();
-        create_label(d.path(), &b.id, "Feature", None).unwrap();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        create_label(d.path(), &b.id, &valid("Bug"), None).unwrap();
+        create_label(d.path(), &b.id, &valid("Feature"), None).unwrap();
         assert_eq!(get_board(d.path(), &b.id).unwrap().labels.len(), 2);
     }
 }

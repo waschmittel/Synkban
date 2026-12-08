@@ -246,6 +246,7 @@ pub fn copy_attachment_blob(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::valid;
     use crate::models::Card;
     use crate::store::boards::create_board;
     use crate::store::cards::create_card;
@@ -277,9 +278,9 @@ mod tests {
     #[test]
     fn create_attachment_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
 
         let att = create_attachment(d.path(), &c.id, "test.txt", "text/plain", b"hello").unwrap();
         assert_eq!(att.filename, "test.txt");
@@ -303,9 +304,9 @@ mod tests {
     #[test]
     fn parallel_uploads_keep_the_card_valid_and_every_history_entry() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let path = cards_dir(d.path(), &b.id, &l.id).join(format!("{}.json", c.id));
         let history = || read_json::<Card>(&path).unwrap().history.len();
         let ids: Vec<String> = std::thread::scope(|s| {
@@ -341,9 +342,9 @@ mod tests {
     fn load_attachments_skips_and_warns_on_corrupt_sidecar() {
         use crate::store::io::drain_warnings;
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let good = create_attachment(d.path(), &c.id, "ok.txt", "text/plain", b"hi").unwrap();
 
         let _ = drain_warnings();
@@ -363,9 +364,9 @@ mod tests {
     #[test]
     fn create_attachment_image_thumbnail() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
 
         let img = image::RgbImage::from_pixel(2, 2, image::Rgb([255, 0, 0]));
         let mut png_buf = std::io::Cursor::new(Vec::new());
@@ -380,9 +381,9 @@ mod tests {
     #[test]
     fn get_attachment_data_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let att =
             create_attachment(d.path(), &c.id, "test.txt", "text/plain", b"hello world").unwrap();
 
@@ -394,9 +395,9 @@ mod tests {
     #[test]
     fn get_attachment_not_found() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let err = get_attachment_data(d.path(), &c.id, "fake").unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
     }
@@ -404,9 +405,9 @@ mod tests {
     #[test]
     fn delete_attachment_basic() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let att = create_attachment(d.path(), &c.id, "test.txt", "text/plain", b"data").unwrap();
 
         delete_attachment(d.path(), &c.id, &att.id).unwrap();
@@ -420,9 +421,9 @@ mod tests {
     #[test]
     fn delete_attachment_not_found() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let err = delete_attachment(d.path(), &c.id, "fake").unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
     }
@@ -430,9 +431,9 @@ mod tests {
     #[test]
     fn get_thumbnail_not_found_for_text() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let att = create_attachment(d.path(), &c.id, "test.txt", "text/plain", b"data").unwrap();
         let err = get_thumbnail_data(d.path(), &c.id, &att.id).unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
@@ -441,9 +442,9 @@ mod tests {
     #[test]
     fn delete_last_attachment_removes_card_attachment_dir() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let att = create_attachment(d.path(), &c.id, "f.txt", "text/plain", b"x").unwrap();
 
         let att_dir = attachment_dir(d.path(), &b.id, &c.id);
@@ -456,9 +457,9 @@ mod tests {
     #[test]
     fn delete_last_attachment_removes_board_attachments_parent_dir() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let att = create_attachment(d.path(), &c.id, "f.txt", "text/plain", b"x").unwrap();
 
         let attachments_parent = board_dir(d.path(), &b.id).join("attachments");
@@ -471,10 +472,10 @@ mod tests {
     #[test]
     fn attachments_parent_kept_when_other_cards_have_attachments() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c1 = create_card(d.path(), &l.id, "C1").unwrap();
-        let c2 = create_card(d.path(), &l.id, "C2").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c1 = create_card(d.path(), &l.id, &valid("C1")).unwrap();
+        let c2 = create_card(d.path(), &l.id, &valid("C2")).unwrap();
         let att1 = create_attachment(d.path(), &c1.id, "a.txt", "text/plain", b"x").unwrap();
         create_attachment(d.path(), &c2.id, "b.txt", "text/plain", b"y").unwrap();
 
@@ -503,9 +504,9 @@ mod tests {
         use crate::models::CardPatch;
         use crate::store::cards::update_card;
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let att = create_attachment(d.path(), &c.id, "i.png", "image/png", &png()).unwrap();
         let desc = desc_with(&att.id);
         let c1 = update_card(
@@ -533,9 +534,9 @@ mod tests {
         use crate::models::CardPatch;
         use crate::store::cards::update_card;
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let desc = desc_with("nope");
         let out = update_card(
             d.path(),
@@ -552,10 +553,10 @@ mod tests {
     #[test]
     fn copy_attachment_creates_an_independent_copy_on_the_target_card() {
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c1 = create_card(d.path(), &l.id, "One").unwrap();
-        let c2 = create_card(d.path(), &l.id, "Two").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c1 = create_card(d.path(), &l.id, &valid("One")).unwrap();
+        let c2 = create_card(d.path(), &l.id, &valid("Two")).unwrap();
         let att = create_attachment(d.path(), &c1.id, "i.png", "image/png", &png()).unwrap();
 
         let copy = copy_attachment(d.path(), &c1.id, &att.id, &c2.id).unwrap();
@@ -576,9 +577,9 @@ mod tests {
         use crate::models::CardPatch;
         use crate::store::cards::{export_card, update_card};
         let d = tmp();
-        let b = create_board(d.path(), "B").unwrap();
-        let l = create_list(d.path(), &b.id, "L").unwrap();
-        let c = create_card(d.path(), &l.id, "C").unwrap();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
         let shown = create_attachment(d.path(), &c.id, "a.png", "image/png", &png()).unwrap();
         let other = create_attachment(d.path(), &c.id, "b.png", "image/png", &png()).unwrap();
         let desc = desc_with(&shown.id);
