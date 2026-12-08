@@ -152,6 +152,30 @@ test("card detail controls show their shortcuts", async ({ page, request }) => {
   await page.keyboard.press("Escape");
   await expect(page.locator(".editor-search-bar")).toHaveCount(0);
 
+
   // The history button carries an icon, not just text.
   await expect(page.locator(".modal-history-btn svg")).toHaveCount(1);
+});
+
+test("footnotes advertise the Accel+Enter jump", async ({ page, request }) => {
+  const board = await (await request.post("/api/boards", { data: { title: "Tooltip Footnote" } })).json();
+  const list = await (
+    await request.post(`/api/boards/${board.id}/lists`, { data: { title: "Todo" } })
+  ).json();
+  await request.post(`/api/lists/${list.id}/cards`, { data: { title: "Footnote card" } });
+
+  await page.goto(`/board/${board.id}`);
+  await page.locator(".card", { hasText: "Footnote card" }).click();
+  await expect(page.locator(".modal-title-input")).toBeFocused();
+  await page.locator(".editor-wrapper .ProseMirror").click();
+  await page.keyboard.type("Claim");
+  await page.locator(".ProseMirror-menu-dropdown.insert-dropdown").click();
+  await page.locator(".insert-footnote-btn").click();
+  await expect(page.locator("sup.footnote-ref")).toHaveText(["[1]"]);
+
+  await expectTitles(page, [
+    ["sup.footnote-ref", new RegExp(`Click or ${A("Enter")} to jump$`)],
+    [".footnote-def-marker", new RegExp(`^Jump back \\(${A("Enter")}\\)$`)],
+    [".footnote-def-back", new RegExp(`^Jump back \\(${A("Enter")}\\)$`)],
+  ]);
 });

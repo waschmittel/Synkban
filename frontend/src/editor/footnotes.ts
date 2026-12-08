@@ -20,7 +20,7 @@ import type { EditorView, NodeView } from "prosemirror-view";
 import type { Node as PmNode } from "prosemirror-model";
 import { keymap } from "prosemirror-keymap";
 import { schema } from "./schema";
-import { accelLabel } from "../shared/platform";
+import { accel } from "../shared/platform";
 import { button, el } from "./editorDom";
 import { ancestorAt, named } from "./pmHelpers";
 
@@ -61,7 +61,7 @@ interface FootnoteMeta {
 
 export const footnotePluginKey = new PluginKey<FootnotePluginState>("footnotes");
 
-const JUMP_HINT = `${accelLabel}Enter`;
+const JUMP_HINT = accel("Enter");
 
 function makeFootnoteId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
