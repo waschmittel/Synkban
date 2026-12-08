@@ -4,11 +4,11 @@ import { createRoot, createResource } from "solid-js";
 
 vi.mock("@solidjs/router", () => ({ useBeforeLeave: vi.fn() }));
 
-import { api } from "../api";
-import { resetBoardViews } from "../boardView";
+import { api } from "../shared/api";
+import { resetBoardViews } from "./boardView";
 import type { CardDetailControl } from "../components/CardDetail";
-import type { FocusRestoration } from "../focusRestoration";
-import type { BoardDetail, Card, ListWithCards } from "../types";
+import type { FocusRestoration } from "./focusRestoration";
+import type { BoardDetail, Card, ListWithCards } from "../shared/types";
 import { createNotesSelection } from "./notesSelection";
 
 const list = (id: string, cards: string[]): ListWithCards =>

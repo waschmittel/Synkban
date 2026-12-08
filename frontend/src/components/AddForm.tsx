@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, Show, type JSX } from "solid-js";
-import { tip } from "../platform";
+import { tip } from "../shared/platform";
 
 interface Props {
   placeholder: string;

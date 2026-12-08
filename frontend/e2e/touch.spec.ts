@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { touchDrag } from "./touchHelpers";
 
-// Touch reorder is the native-DnD bridge in src/touchDrag.ts: long-press to arm,
+// Touch reorder is the native-DnD bridge in src/shared/touchDrag.ts: long-press to arm,
 // then move, then release (driven via TouchEvents in touchHelpers.ts). Wide
 // viewport so targets are on-screen. Backend is shared across parallel specs, so
 // every assertion is scoped to the ids this test created.

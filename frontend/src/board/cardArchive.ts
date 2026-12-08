@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
-import { api, errorMessage, reportActionError } from "../api";
-import type { Card, ListWithCards } from "../types";
+import { api, errorMessage, reportActionError } from "../shared/api";
+import type { Card, ListWithCards } from "../shared/types";
 
 export type CardArchive = ReturnType<typeof createCardArchive>;
 

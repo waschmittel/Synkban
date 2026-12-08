@@ -1,8 +1,8 @@
-import { isInUiOverlay, isTypingIn } from "../boardInput";
-import { focusAdjacentList, focusListEntry, resetPreferredRow } from "../listFocus";
-import { adjacentList } from "../notesView";
-import { registerShortcuts, type ShortcutDef } from "../shortcutRouter";
-import type { ListWithCards } from "../types";
+import { isInUiOverlay, isTypingIn } from "../shared/boardInput";
+import { focusAdjacentList, focusListEntry, resetPreferredRow } from "./listFocus";
+import { adjacentList } from "./notesView";
+import { registerShortcuts, type ShortcutDef } from "../shared/shortcutRouter";
+import type { ListWithCards } from "../shared/types";
 import type { CardArchive } from "./cardArchive";
 import type { NotesSelection } from "./notesSelection";
 

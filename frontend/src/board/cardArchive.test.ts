@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createRoot } from "solid-js";
-import { api, ApiError, clearActionError } from "../api";
-import type { Card, ListWithCards } from "../types";
+import { api, ApiError, clearActionError } from "../shared/api";
+import type { Card, ListWithCards } from "../shared/types";
 import { createCardArchive } from "./cardArchive";
 
 const card = (id: string, list_id: string) => ({ id, list_id, title: id }) as Card;

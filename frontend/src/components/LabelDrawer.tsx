@@ -1,9 +1,9 @@
 import { createEffect, For, Show, createSignal } from "solid-js";
-import type { Label } from "../types";
-import { handleMarkdownShortcut } from "../mdInput";
+import type { Label } from "../shared/types";
+import { handleMarkdownShortcut } from "../shared/mdInput";
 import { renderTitle } from "./Card";
-import { tip } from "../platform";
-import { LABEL_PRESET_COLORS } from "../colorContrast";
+import { tip } from "../shared/platform";
+import { LABEL_PRESET_COLORS } from "../shared/colorContrast";
 
 interface Props {
   open: boolean;

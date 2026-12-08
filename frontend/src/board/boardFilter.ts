@@ -1,7 +1,7 @@
 import { batch, createMemo, createSignal } from "solid-js";
-import type { BoardFilter } from "../boardView";
-import { cardMatchesFilter, type DueFilter } from "../filter";
-import type { ListWithCards } from "../types";
+import type { BoardFilter } from "./boardView";
+import { cardMatchesFilter, type DueFilter } from "./filter";
+import type { ListWithCards } from "../shared/types";
 
 export type BoardFilterState = ReturnType<typeof createBoardFilter>;
 

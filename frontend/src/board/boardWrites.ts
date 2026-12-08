@@ -1,4 +1,4 @@
-import { reportActionError } from "../api";
+import { reportActionError } from "../shared/api";
 
 /// Write helpers around the board resource's `refetch`.
 export function boardWrites(refetch: () => unknown) {

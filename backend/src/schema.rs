@@ -1,7 +1,7 @@
 //! ProseMirror description schema validator (ADR-0015).
 //!
-//! Reads the canonical schema definition from `frontend/src/schema.json` at
-//! compile time so the frontend editor (`frontend/src/schema.ts`) and backend
+//! Reads the canonical schema definition from `frontend/src/editor/schema.json` at
+//! compile time so the frontend editor (`frontend/src/editor/schema.ts`) and backend
 //! validation share a single source of truth and cannot diverge.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::errors::AppError;
 
-const SCHEMA_JSON: &str = include_str!("../../frontend/src/schema.json");
+const SCHEMA_JSON: &str = include_str!("../../frontend/src/editor/schema.json");
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -743,8 +743,8 @@ fn matches_content(expr: &Expr, children: &[&str]) -> bool {
 fn compiled_schema() -> &'static CompiledSchema {
     static SCHEMA: OnceLock<CompiledSchema> = OnceLock::new();
     SCHEMA.get_or_init(|| {
-        let raw: RawSchema =
-            serde_json::from_str(SCHEMA_JSON).expect("frontend/src/schema.json must be valid");
+        let raw: RawSchema = serde_json::from_str(SCHEMA_JSON)
+            .expect("frontend/src/editor/schema.json must be valid");
         CompiledSchema::compile(raw)
     })
 }
@@ -752,7 +752,7 @@ fn compiled_schema() -> &'static CompiledSchema {
 /// Validates a card description against the shared ProseMirror schema.
 /// An empty string `""` is valid (represents an empty description); otherwise
 /// `description` must be a JSON-serialized ProseMirror `doc` node conforming
-/// to `frontend/src/schema.json`.
+/// to `frontend/src/editor/schema.json`.
 pub fn validate_description(description: &str) -> Result<(), AppError> {
     if description.is_empty() {
         return Ok(());

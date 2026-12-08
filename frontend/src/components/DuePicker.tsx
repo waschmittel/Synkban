@@ -1,10 +1,10 @@
 import { createSignal, For, onCleanup, onMount } from "solid-js";
-import { focusTrap } from "../focusTrap";
-import { dialogKeys } from "../dialogKeys";
-import { closeActiveFloatingPopup, hidePopoverSafe, positionFloating, showPopoverSafe } from "../floatingPopup";
-import { onOverlayOpen } from "../overlayLayers";
-import { hasAccel } from "../platform";
-import { addDays, addMonths, daysBetween, firstDayOfWeek, monthGrid, parseDueInput, parseIso, toIso } from "../dueDate";
+import { focusTrap } from "../shared/focusTrap";
+import { dialogKeys } from "../shared/dialogKeys";
+import { closeActiveFloatingPopup, hidePopoverSafe, positionFloating, showPopoverSafe } from "../shared/floatingPopup";
+import { onOverlayOpen } from "../shared/overlayLayers";
+import { hasAccel } from "../shared/platform";
+import { addDays, addMonths, daysBetween, firstDayOfWeek, monthGrid, parseDueInput, parseIso, toIso } from "../card/dueDate";
 
 interface Props {
   value: string;

@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 
 // Table editing in the card description: the Accel+K menu, Tab/Enter
 // navigation, row/column operations and the "first row is the header" rule.
-// See src/tables.ts and src/editorMenu.ts.
+// See src/editor/tables.ts and src/editor/editorMenu.ts.
 
 async function openEditor(page: Page, request: import("@playwright/test").APIRequestContext, name: string) {
   const board = await (await request.post("/api/boards", { data: { title: name } })).json();

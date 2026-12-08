@@ -1,12 +1,12 @@
 import { createResource, createSignal, onCleanup, Show } from "solid-js";
-import { api, errorMessage } from "../api";
-import type { MirrorSchedule, MirrorStatus, Theme, UpdateSettingsPayload } from "../types";
-import { modalDialog } from "../modalDialog";
-import { dialogKeys } from "../dialogKeys";
-import { desktopBridge } from "../settings";
-import { applyTheme } from "../theme";
-import { tip } from "../platform";
-import { timeAgo } from "../timeAgo";
+import { api, errorMessage } from "../shared/api";
+import type { MirrorSchedule, MirrorStatus, Theme, UpdateSettingsPayload } from "../shared/types";
+import { modalDialog } from "../shared/modalDialog";
+import { dialogKeys } from "../shared/dialogKeys";
+import { desktopBridge } from "../shared/settings";
+import { applyTheme } from "../shared/theme";
+import { tip } from "../shared/platform";
+import { timeAgo } from "../shared/timeAgo";
 
 interface Props {
   onClose: () => void;

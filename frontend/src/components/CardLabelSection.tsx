@@ -1,8 +1,8 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
-import type { Label } from "../types";
+import type { Label } from "../shared/types";
 import { renderTitle } from "./Card";
-import { handleMarkdownShortcut } from "../mdInput";
-import { accel, tip } from "../platform";
+import { handleMarkdownShortcut } from "../shared/mdInput";
+import { accel, tip } from "../shared/platform";
 import DetailRow from "./DetailRow";
 
 interface Props {

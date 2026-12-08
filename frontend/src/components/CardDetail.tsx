@@ -2,11 +2,11 @@ import { onMount, onCleanup, createSignal, createMemo, createEffect, on, Show, t
 import { Portal } from "solid-js/web";
 import { EditorView } from "prosemirror-view";
 import { EditorState } from "prosemirror-state";
-import type { Attachment, Card, ChecklistItem, Draft, DraftContent, Label } from "../types";
-import { checklistOf, contentOf, labelsOf, normLabels, sameContent, serializeChecklist, serializeDoc } from "../cardContent";
-import { timeAgo } from "../timeAgo";
-import { actionError, api, errorMessage, isNetworkError, reportActionError } from "../api";
-import { createCardEditor, docFromDescription, insertImage, removeImages } from "../proseEditor";
+import type { Attachment, Card, ChecklistItem, Draft, DraftContent, Label } from "../shared/types";
+import { checklistOf, contentOf, labelsOf, normLabels, sameContent, serializeChecklist, serializeDoc } from "../card/cardContent";
+import { timeAgo } from "../shared/timeAgo";
+import { actionError, api, errorMessage, isNetworkError, reportActionError } from "../shared/api";
+import { createCardEditor, docFromDescription, insertImage, removeImages } from "../editor/proseEditor";
 import {
   EMPTY_SEARCH_STATE,
   closeSearch,
@@ -16,17 +16,17 @@ import {
   stepSearch,
   updateSearch,
   type SearchState,
-} from "../editorSearch";
-import { pastedImageFiles } from "../pasteImages";
-import { createCardDraft } from "../cardDraft";
-import { addItem, moveItem, removeItem, renameItem, setAllDone, setItemDone } from "../checklist";
-import { createFileDrop } from "../fileDrop";
-import { isFileDrag } from "../dragTypes";
-import { isTypingIn } from "../boardInput";
-import { imageRefIds, stripImageRefs } from "../imageRefs";
-import { modalDialog } from "../modalDialog";
-import { handleMarkdownShortcut } from "../mdInput";
-import { accel, hasAccel, hasAccelShift, tip } from "../platform";
+} from "../editor/editorSearch";
+import { pastedImageFiles } from "../editor/pasteImages";
+import { createCardDraft } from "../card/cardDraft";
+import { addItem, moveItem, removeItem, renameItem, setAllDone, setItemDone } from "../card/checklist";
+import { createFileDrop } from "../card/fileDrop";
+import { isFileDrag } from "../shared/dragTypes";
+import { isTypingIn } from "../shared/boardInput";
+import { imageRefIds, stripImageRefs } from "../card/imageRefs";
+import { modalDialog } from "../shared/modalDialog";
+import { handleMarkdownShortcut } from "../shared/mdInput";
+import { accel, hasAccel, hasAccelShift, tip } from "../shared/platform";
 import CardLabelSection from "./CardLabelSection";
 import ChecklistSection from "./ChecklistSection";
 import DueDateSection from "./DueDateSection";

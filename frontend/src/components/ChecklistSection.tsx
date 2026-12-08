@@ -1,7 +1,7 @@
 import { createSignal, Index, Show } from "solid-js";
-import type { ChecklistItem } from "../types";
-import { moveRovingFocus } from "../rovingFocus";
-import { accel, tip } from "../platform";
+import type { ChecklistItem } from "../shared/types";
+import { moveRovingFocus } from "../shared/rovingFocus";
+import { accel, tip } from "../shared/platform";
 import DetailRow from "./DetailRow";
 
 interface Props {

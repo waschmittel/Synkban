@@ -1,7 +1,7 @@
 import type { Resource } from "solid-js";
-import { api } from "../api";
-import { draftCard } from "../cardContent";
-import type { BoardDetail, Card, Draft } from "../types";
+import { api } from "../shared/api";
+import { draftCard } from "../card/cardContent";
+import type { BoardDetail, Card, Draft } from "../shared/types";
 
 /// Crash safety (ADR-0024): the one draft of this board reopens its card,
 /// if nobody changed the card since; otherwise it's dropped. The CardDetail

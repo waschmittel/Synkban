@@ -1,5 +1,5 @@
 import { Show, createEffect, createSignal } from "solid-js";
-import { actionError, clearActionError, serverUnreachable, triggerReconnect } from "../api";
+import { actionError, clearActionError, serverUnreachable, triggerReconnect } from "../shared/api";
 
 interface Props {
   onRetry?: () => void;

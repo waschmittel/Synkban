@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { api, ApiError, actionError, clearActionError } from "../api";
-import type { ConfirmHelper } from "../confirm";
-import type { Label, ListWithCards } from "../types";
+import { api, ApiError, actionError, clearActionError } from "../shared/api";
+import type { ConfirmHelper } from "../shared/confirm";
+import type { Label, ListWithCards } from "../shared/types";
 import { countLabelled, createLabelActions, mergeLabelsMessage } from "./labelActions";
 
 const label = (id: string, name: string): Label => ({ id, name, color: "#ffffff" });

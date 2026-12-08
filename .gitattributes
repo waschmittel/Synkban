@@ -1,3 +1,3 @@
 # Golden files are compared byte for byte (ADR-0018): no line-ending conversion.
 backend/tests/golden/** -text
-frontend/src/__snapshots__/** -text
+frontend/src/editor/__snapshots__/** -text

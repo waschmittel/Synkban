@@ -1,9 +1,9 @@
 import { onCleanup } from "solid-js";
-import type { Attachment } from "../types";
-import { api } from "../api";
-import { modalDialog } from "../modalDialog";
-import { dialogKeys } from "../dialogKeys";
-import { tip } from "../platform";
+import type { Attachment } from "../shared/types";
+import { api } from "../shared/api";
+import { modalDialog } from "../shared/modalDialog";
+import { dialogKeys } from "../shared/dialogKeys";
+import { tip } from "../shared/platform";
 
 interface Props {
   cardId: string;

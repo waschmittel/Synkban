@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createRoot, createSignal } from "solid-js";
-import type { ListWithCards } from "../types";
+import type { ListWithCards } from "../shared/types";
 import { createBoardFilter } from "./boardFilter";
 
 const list = (id: string, cards: { id: string; title: string; label_ids?: string[] }[]) =>

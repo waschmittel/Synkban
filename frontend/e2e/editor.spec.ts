@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
 // Description editor: text-style dropdown, link editing (toolbar, right-click,
-// Accel+K menu). See src/schema.ts, src/links.ts and src/editorMenu.ts.
+// Accel+K menu). See src/editor/schema.ts, src/editor/links.ts and src/editor/editorMenu.ts.
 
 async function openEditor(page: Page, request: import("@playwright/test").APIRequestContext, name: string) {
   const board = await (await request.post("/api/boards", { data: { title: name } })).json();

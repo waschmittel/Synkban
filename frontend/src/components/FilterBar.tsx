@@ -1,8 +1,8 @@
 import { createSignal, For, Show } from "solid-js";
-import type { Label } from "../types";
+import type { Label } from "../shared/types";
 import { renderTitle } from "./Card";
 import DuePicker from "./DuePicker";
-import { parseIso } from "../dueDate";
+import { parseIso } from "../card/dueDate";
 
 interface Props {
   text: string;

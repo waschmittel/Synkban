@@ -1,6 +1,6 @@
 # Semantic text highlights and dedicated alert blocks
 
-Card descriptions support colored text highlights (`highlight` mark, `frontend/src/highlights.ts`) and dedicated semantic alert callout blocks (`alert` node, `frontend/src/alerts.ts`, inspired by `tct`), both validated by `schema.json` / `backend/src/schema.rs` and rendered in PDF/A exports (`backend/src/pdf/style.rs` highlight colours, `backend/src/pdf/alert.rs`).
+Card descriptions support colored text highlights (`highlight` mark, `frontend/src/editor/highlights.ts`) and dedicated semantic alert callout blocks (`alert` node, `frontend/src/editor/alerts.ts`, inspired by `tct`), both validated by `schema.json` / `backend/src/schema.rs` and rendered in PDF/A exports (`backend/src/pdf/style.rs` highlight colours, `backend/src/pdf/alert.rs`).
 
 ## Text highlights
 

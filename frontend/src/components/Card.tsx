@@ -1,10 +1,10 @@
 import { For, Show } from "solid-js";
-import type { Card as CardType, Label } from "../types";
-import { crossListInsertPosition, listDropPosition, moveToBottom, moveToTop, withinListMoveDown, withinListMoveUp } from "../positions";
-import { tip } from "../platform";
-import { labelTextColor } from "../colorContrast";
-import { dueInfo } from "../dueDate";
-import { focusAdjacentList, resetPreferredRow } from "../listFocus";
+import type { Card as CardType, Label } from "../shared/types";
+import { crossListInsertPosition, listDropPosition, moveToBottom, moveToTop, withinListMoveDown, withinListMoveUp } from "../board/positions";
+import { tip } from "../shared/platform";
+import { labelTextColor } from "../shared/colorContrast";
+import { dueInfo } from "../card/dueDate";
+import { focusAdjacentList, resetPreferredRow } from "../board/listFocus";
 
 interface Props {
   card: CardType;

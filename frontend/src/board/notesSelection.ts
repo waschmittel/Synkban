@@ -1,11 +1,11 @@
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack, type Resource } from "solid-js";
 import { useBeforeLeave } from "@solidjs/router";
-import { api, reportActionError } from "../api";
-import type { BoardDetail, BoardMode, Card, ListWithCards } from "../types";
+import { api, reportActionError } from "../shared/api";
+import type { BoardDetail, BoardMode, Card, ListWithCards } from "../shared/types";
 import type { CardDetailControl } from "../components/CardDetail";
-import type { FocusRestoration } from "../focusRestoration";
-import { listOfCard, pickCard, resolveSelection } from "../notesView";
-import { lastFocusedCard, notesCardFor, rememberNotesCard } from "../boardView";
+import type { FocusRestoration } from "./focusRestoration";
+import { listOfCard, pickCard, resolveSelection } from "./notesView";
+import { lastFocusedCard, notesCardFor, rememberNotesCard } from "./boardView";
 
 export type NotesSelection = ReturnType<typeof createNotesSelection>;
 

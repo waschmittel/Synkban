@@ -1,7 +1,7 @@
 import { createResource, createSignal, createEffect, For, Show, onMount, onCleanup } from "solid-js";
 import { useParams, useNavigate } from "@solidjs/router";
-import { api, clearActionError, reportActionError } from "../api";
-import type { BoardDetail, Card as CardType, ChecklistItem } from "../types";
+import { api, clearActionError, reportActionError } from "../shared/api";
+import type { BoardDetail, Card as CardType, ChecklistItem } from "../shared/types";
 import List from "../components/List";
 import AddForm from "../components/AddForm";
 import CardDetail from "../components/CardDetail";
@@ -17,15 +17,15 @@ import FilterBar from "../components/FilterBar";
 import { BoardToolControls, BoardViewControls } from "../components/BoardHeaderControls";
 import BoardLoadError from "../components/BoardLoadError";
 import BoardDock from "../components/BoardDock";
-import { createConfirm } from "../confirm";
+import { createConfirm } from "../shared/confirm";
 import { useBoardHeader } from "../BoardHeaderContext";
 import { useLabelDrawer } from "../LabelDrawerContext";
-import { crossListInsertPosition, listDropPosition, moveToBottom } from "../positions";
-import { adjacentList } from "../notesView";
-import { parseQuickAdd } from "../quickAdd";
-import { isHorizontalNavigation, resetPreferredRow } from "../listFocus";
-import { recordLastBoard } from "../settings";
-import { createFocusRestoration } from "../focusRestoration";
+import { crossListInsertPosition, listDropPosition, moveToBottom } from "../board/positions";
+import { adjacentList } from "../board/notesView";
+import { parseQuickAdd } from "../board/quickAdd";
+import { isHorizontalNavigation, resetPreferredRow } from "../board/listFocus";
+import { recordLastBoard } from "../shared/settings";
+import { createFocusRestoration } from "../board/focusRestoration";
 import {
   trackBoardView,
   restoreBoardView,
@@ -33,10 +33,10 @@ import {
   recordBoardFilter,
   rememberedFilter,
   forgetBoardViews,
-} from "../boardView";
-import { startChangePoller } from "../changePoller";
-import { DEFAULT_BOARD_COLOR } from "../colorContrast";
-import { keepOnNetworkError } from "../networkTolerant";
+} from "../board/boardView";
+import { startChangePoller } from "../shared/changePoller";
+import { DEFAULT_BOARD_COLOR } from "../shared/colorContrast";
+import { keepOnNetworkError } from "../shared/networkTolerant";
 import { createBoardCycling } from "../board/boardCycling";
 import { createBoardFilter } from "../board/boardFilter";
 import { createCardArchive } from "../board/cardArchive";

@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
-import type { Attachment } from "../types";
-import { api } from "../api";
-import { accel, tip } from "../platform";
+import type { Attachment } from "../shared/types";
+import { api } from "../shared/api";
+import { accel, tip } from "../shared/platform";
 import DetailRow from "./DetailRow";
 
 function formatSize(bytes: number): string {

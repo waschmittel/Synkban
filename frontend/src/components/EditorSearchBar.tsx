@@ -1,6 +1,6 @@
 import { createEffect, createSignal, on, Show } from "solid-js";
-import type { SearchState } from "../editorSearch";
-import { accel, accelShift, hasAccel, tip } from "../platform";
+import type { SearchState } from "../editor/editorSearch";
+import { accel, accelShift, hasAccel, tip } from "../shared/platform";
 
 interface Props {
   state: SearchState;

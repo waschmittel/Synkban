@@ -1,9 +1,9 @@
 import { createMemo, For, Show } from "solid-js";
-import type { Label } from "../types";
-import { parseQuickAdd } from "../quickAdd";
-import { dueInfo } from "../dueDate";
+import type { Label } from "../shared/types";
+import { parseQuickAdd } from "../board/quickAdd";
+import { dueInfo } from "../card/dueDate";
 import { renderTitle } from "./Card";
-import { labelTextColor } from "../colorContrast";
+import { labelTextColor } from "../shared/colorContrast";
 
 /// What a quick-add title will set: labels (new ones marked), due date.
 export default function QuickAddPreview(props: { text: string; labels: Label[] }) {

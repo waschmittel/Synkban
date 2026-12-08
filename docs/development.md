@@ -242,37 +242,39 @@ tc/
 │       ├── App.tsx                   # Layout shell (header + content + label drawer trigger)
 │       ├── LabelDrawerContext.tsx    # Label-drawer open/close state
 │       ├── BoardHeaderContext.tsx    # Header board title + inline rename state
-│       ├── api.ts                    # Typed fetch wrapper for all API endpoints
-│       ├── types.ts                  # TypeScript interfaces matching backend models
-│       ├── boardInput.ts             # isInInput guard (skip shortcuts inside inputs/modals)
-│       ├── shortcutRouter.ts         # Global keyboard shortcut dispatch
-│       ├── mdInput.ts                # **bold**/*italic* Ctrl+B/I shortcut helper
-│       ├── autolink.ts               # URL autolink helper for the editor
-│       ├── luaEval.ts                # Sandboxed wasmoon factory helper + FNV-1a code hash
-│       ├── luaWorker.ts              # Module Web Worker running Lua 5.4 WASM
-│       ├── luaRunner.ts              # 1.5s timeout worker manager + Node test fallback
-│       ├── luaSyntax.ts              # Lua tokenizer, syntax decorations, and autocomplete popup
-│       ├── editorSearch.ts           # ProseMirror Find & Replace plugin (regex, case sensitivity, decorations)
-│       ├── lists.ts                  # Enclosing list detection & bullet/ordered list conversion
-│       ├── luaBlock.ts               # ProseMirror NodeView, Run/Clear controls, and shortcuts
-│       ├── proseEditor.ts            # ProseMirror schema + createCardEditor()
-│       ├── positions.ts              # Fractional indexing math
-│       ├── filter.ts                 # Card-filter predicate
-│       ├── changePoller.ts           # mtime poll protocol (Home + Board)
-│       ├── focusTrap.ts              # Dialog focus containment
-│       ├── focusRestoration.ts       # Card focus restoration across refetch
-│       ├── networkTolerant.ts        # Resource fetchers that keep data across outages
-│       ├── dialogKeys.ts             # Capture-phase dialog key-ownership stack
-│       ├── overlayLayers.ts          # Overlay stacking registry & open notifications
-│       ├── modalDialog.ts            # Top-layer <dialog>.showModal() + focusTrap wrapper
-│       ├── floatingPopup.ts          # Top-layer popover="manual" positioning & dismissal
-│       ├── rovingFocus.ts            # ↑↓ roving focus helper
-│       ├── touchDrag.ts              # Touch drag-and-drop support
-│       ├── confirm.tsx               # Imperative confirm() helper
+│       ├── shared/                   # Cross-cutting: api.ts (only backend access), types.ts (mirrors models.rs), platform, shortcuts, focus/dialog/overlay primitives, network tolerance, settings/theme, colours, drag
+│       │   ├── api.ts                # Typed fetch wrapper for all API endpoints
+│       │   ├── types.ts              # TypeScript interfaces matching backend models
+│       │   ├── boardInput.ts         # isInInput guard (skip shortcuts inside inputs/modals)
+│       │   ├── shortcutRouter.ts     # Global keyboard shortcut dispatch
+│       │   ├── mdInput.ts            # **bold**/*italic* Ctrl+B/I shortcut helper
+│       │   ├── changePoller.ts       # mtime poll protocol (Home + Board)
+│       │   ├── networkTolerant.ts    # Resource fetchers that keep data across outages
+│       │   ├── focusTrap.ts          # Dialog focus containment
+│       │   ├── dialogKeys.ts         # Capture-phase dialog key-ownership stack
+│       │   ├── overlayLayers.ts      # Overlay stacking registry & open notifications
+│       │   ├── modalDialog.ts        # Top-layer <dialog>.showModal() + focusTrap wrapper
+│       │   ├── floatingPopup.ts      # Top-layer popover="manual" positioning & dismissal
+│       │   ├── rovingFocus.ts        # ↑↓ roving focus helper
+│       │   ├── touchDrag.ts          # Touch drag-and-drop support
+│       │   └── confirm.tsx           # Imperative confirm() helper
+│       ├── editor/                   # ProseMirror description editor (schema.json shared with backend/src/schema.rs)
+│       │   ├── proseEditor.ts        # createCardEditor() and plugins
+│       │   ├── schema.json/.ts       # Document schema
+│       │   ├── editorMenu.ts, editorToolbar.ts, editorSearch.ts, lists.ts, links.ts, autolink.ts, tables.ts, footnotes.ts, highlights.ts, alerts.ts, …
+│       │   ├── __snapshots__/        # Editor DOM goldens (editorSnapshots.test.ts)
+│       │   └── lua/                  # Runnable Lua blocks
+│       │       ├── luaBlock.ts       # ProseMirror NodeView, Run/Clear controls, and shortcuts
+│       │       ├── luaSyntax.ts      # Lua tokenizer, syntax decorations, and autocomplete popup
+│       │       ├── luaEval.ts        # Sandboxed wasmoon factory helper + FNV-1a code hash
+│       │       ├── luaRunner.ts      # 1.5s timeout worker manager + Node test fallback
+│       │       └── luaWorker.ts      # Module Web Worker running Lua 5.4 WASM
+│       ├── card/                     # Card detail logic: content/draft, checklist, due dates, history diff, file drop, image refs
+│       ├── home/                     # Home-only helpers: grid navigation, latest-wins order queue
 │       ├── pages/
 │       │   ├── Home.tsx              # Board grid: create / archive / restore / reorder
 │       │   └── Board.tsx             # Board view coordinator
-│       ├── board/                    # Board.tsx primitives (create… hooks, each with a *.test.ts)
+│       ├── board/                    # Board.tsx primitives (create… hooks) and board-only logic
 │       │   ├── notesSelection.ts     # Mode, Notes tab/card selection, pane leave guards
 │       │   ├── boardFilter.ts        # Filter state + filtered lists
 │       │   ├── boardCycling.ts       # All boards (dock) + `,`/`.` cycling
@@ -282,7 +284,11 @@ tc/
 │       │   ├── labelActions.ts       # Label drawer writes (merge confirm)
 │       │   ├── listDrag.ts           # List drag placeholder + drop position
 │       │   ├── neighborCard.ts       # Card focused after archiving
-│       │   └── boardWrites.ts        # write-then-refetch helpers
+│       │   ├── boardWrites.ts        # write-then-refetch helpers
+│       │   ├── positions.ts          # Fractional indexing math
+│       │   ├── filter.ts             # Card-filter predicate
+│       │   ├── focusRestoration.ts   # Card focus restoration across refetch
+│       │   └── boardView.ts, notesView.ts, listFocus.ts, quickAdd.ts
 │       ├── components/
 │       │   ├── AddForm.tsx           # Reusable inline add form with auto-focus
 │       │   ├── Card.tsx              # Draggable card with click-to-open (also exports renderTitle)
@@ -304,7 +310,7 @@ tc/
 │       │   ├── ConfirmDialog.tsx     # Reusable confirm/cancel dialog
 │       │   ├── WarningBanner.tsx     # Data-integrity warning banner
 │       │   └── ShortcutHelp.tsx      # ? help modal
-│       ├── *.test.ts                 # Vitest unit tests (filter, positions, mdInput, boardInput, changePoller, rovingFocus, shortcutRouter, proseEditor, api, Card)
+│       ├── *.test.ts                 # Vitest unit tests, next to their module
 │       └── styles/
 │           └── app.css               # All styles: layout, cards, modal, drawer, ProseMirror editor
 │
@@ -336,7 +342,7 @@ Uses native HTML5 drag-and-drop API (no library). Cards store their ID and sourc
 
 ### Rich text editor
 
-ProseMirror configured in `frontend/src/proseEditor.ts` against `frontend/src/schema.json` (shared with the Rust validator in `backend/src/schema.rs`). The menu is customised via `editorMenu.ts`: Plain/Code/Lua block/H1–H3 styles, inline bold/italic/code, highlights, links, inline images, footnotes, alerts, bullet/ordered list conversion (`lists.ts`), and tables/matrices. Documents are serialised to JSON and stored in the card's `description` field. ProseMirror is inherently safe — it constructs DOM from a schema-validated document model, never from raw HTML strings.
+ProseMirror configured in `frontend/src/editor/proseEditor.ts` against `frontend/src/editor/schema.json` (shared with the Rust validator in `backend/src/schema.rs`). The menu is customised via `editorMenu.ts`: Plain/Code/Lua block/H1–H3 styles, inline bold/italic/code, highlights, links, inline images, footnotes, alerts, bullet/ordered list conversion (`lists.ts`), and tables/matrices. Documents are serialised to JSON and stored in the card's `description` field. ProseMirror is inherently safe — it constructs DOM from a schema-validated document model, never from raw HTML strings.
 
 Runnable **`lua_block`** nodes are implemented in native ProseMirror (`luaSyntax.ts` + `luaBlock.ts`, no CodeMirror) so short calculations, scratchpads, and note helpers stay fast and lightweight inside cards and Notes panes. Clicking **Run** or pressing `Cmd/Ctrl + Enter` evaluates Lua 5.4 inside a sandboxed `wasmoon` Web Worker (`luaWorker.ts` + `luaEval.ts` + `luaRunner.ts`) with a 1.5 s wall-clock timeout and persists `{ output, error, ran_hash }` back into the node attributes. See [ADR-0028](adr/0028-lua-blocks.md) for the full design and trade-offs.
 

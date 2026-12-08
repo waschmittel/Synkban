@@ -1,7 +1,7 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
-import { modalDialog } from "../modalDialog";
-import { dialogKeys } from "../dialogKeys";
-import { accelLabel, tip } from "../platform";
+import { modalDialog } from "../shared/modalDialog";
+import { dialogKeys } from "../shared/dialogKeys";
+import { accelLabel, tip } from "../shared/platform";
 
 /// Where the help was opened; its tab is shown first.
 export type HelpContext = "home" | "board" | "notes" | "card" | "editor";

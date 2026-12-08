@@ -4,7 +4,7 @@ import { A } from "@solidjs/router";
 import { BoardHeaderProvider, useBoardHeader } from "./BoardHeaderContext";
 import { LabelDrawerProvider, useLabelDrawer } from "./LabelDrawerContext";
 import SettingsDialog from "./components/SettingsDialog";
-import { tip } from "./platform";
+import { tip } from "./shared/platform";
 
 function AppHeader(props: { onOpenSettings: () => void }) {
   const header = useBoardHeader();

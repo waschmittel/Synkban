@@ -1,7 +1,7 @@
-import { api, reportActionError } from "../api";
-import type { ConfirmHelper } from "../confirm";
-import { findLabel } from "../quickAdd";
-import type { Label, ListWithCards } from "../types";
+import { api, reportActionError } from "../shared/api";
+import type { ConfirmHelper } from "../shared/confirm";
+import { findLabel } from "./quickAdd";
+import type { Label, ListWithCards } from "../shared/types";
 import { boardWrites } from "./boardWrites";
 
 /// Cards (of `lists`) carrying label `labelId`.

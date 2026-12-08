@@ -1,13 +1,13 @@
 import { For, Show, createMemo, createResource, createSignal, onCleanup } from "solid-js";
-import type { CardContent, Label } from "../types";
-import { api } from "../api";
-import { modalDialog } from "../modalDialog";
-import { dialogKeys } from "../dialogKeys";
-import { hasAccel } from "../platform";
+import type { CardContent, Label } from "../shared/types";
+import { api } from "../shared/api";
+import { modalDialog } from "../shared/modalDialog";
+import { dialogKeys } from "../shared/dialogKeys";
+import { hasAccel } from "../shared/platform";
 import {
   checklistLines, descriptionLines, diffLines, diffSets, hasChanges,
   type DiffLine,
-} from "../diff";
+} from "../card/diff";
 
 interface Props {
   cardId: string;

@@ -1,6 +1,6 @@
 # Numbered footnotes live at the bottom of the description and restart per page in PDFs
 
-Descriptions support numbered footnotes (`footnote_ref`, `footnote_list`, `footnote_def`, `footnote_paragraph` in `schema.json`, implemented in `frontend/src/footnotes.ts` and `backend/src/pdf/footnotes.rs`).
+Descriptions support numbered footnotes (`footnote_ref`, `footnote_list`, `footnote_def`, `footnote_paragraph` in `schema.json`, implemented in `frontend/src/editor/footnotes.ts` and `backend/src/pdf/footnotes.rs`).
 
 ## Document structure
 

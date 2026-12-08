@@ -8,7 +8,7 @@ A tight schema keeps the stored format, the server-side text extraction (`descri
 
 ## Document rules
 
-- **Single shared schema (`frontend/src/schema.json`):** both `frontend/src/schema.ts` (which constructs the ProseMirror `Schema`) and `backend/src/schema.rs` (which embeds `schema.json` via `include_str!` and validates `description` on `PUT /api/cards/:id`, rejecting violations with `400 Bad Request`) read the same specification so they cannot diverge.
+- **Single shared schema (`frontend/src/editor/schema.json`):** both `frontend/src/editor/schema.ts` (which constructs the ProseMirror `Schema`) and `backend/src/schema.rs` (which embeds `schema.json` via `include_str!` and validates `description` on `PUT /api/cards/:id`, rejecting violations with `400 Bad Request`) read the same specification so they cannot diverge.
 - `list_item` is `paragraph block*` (arbitrary nesting); table cells are `paragraph+`.
 - **Reading is separate from validation:** exporters read stored descriptions only through the lenient typed model in `backend/src/doc/` (ADR-0036), which never rejects a document; `schema.rs` stays the strict write-time gate.
 - New node types are a data-format change: update `schema.json`, backend text extraction, the read model `doc/` (ADR-0036), `pdf/` (+ corner cases), `mirror/html.rs`, `diff.ts`, and the compatibility note in ADR-0017.

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createRoot, createSignal } from "solid-js";
-import { api, ApiError } from "../api";
-import type { Board } from "../types";
+import { api, ApiError } from "../shared/api";
+import type { Board } from "../shared/types";
 import { createBoardCycling, ringIndex } from "./boardCycling";
 
 const boards = (...ids: string[]) => ids.map((id) => ({ id, title: id })) as Board[];

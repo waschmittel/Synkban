@@ -1,7 +1,7 @@
 import { createEffect, For } from "solid-js";
-import { DEFAULT_BOARD_COLOR } from "../colorContrast";
-import { tip } from "../platform";
-import type { Board } from "../types";
+import { DEFAULT_BOARD_COLOR } from "../shared/colorContrast";
+import { tip } from "../shared/platform";
+import type { Board } from "../shared/types";
 
 /// A dot per board, for switching boards.
 export default function BoardDock(props: { boards: Board[]; activeId: string; onOpen: (boardId: string) => void }) {

@@ -1,10 +1,10 @@
 import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
-import type { Card as CardType, Label, ListWithCards } from "../types";
+import type { Card as CardType, Label, ListWithCards } from "../shared/types";
 import List from "./List";
 import AddForm from "./AddForm";
 import type { SideKey } from "./Card";
-import { tip } from "../platform";
-import { isCardDrag } from "../dragTypes";
+import { tip } from "../shared/platform";
+import { isCardDrag } from "../shared/dragTypes";
 import RenameInput from "./RenameInput";
 
 interface Props {

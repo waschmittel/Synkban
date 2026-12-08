@@ -1,6 +1,6 @@
-import type { BoardMode } from "../types";
+import type { BoardMode } from "../shared/types";
 import BoardColorPicker from "./BoardColorPicker";
-import { tip } from "../platform";
+import { tip } from "../shared/platform";
 
 /// Title bar, left of a loaded board's title: the view switch and the filter.
 export function BoardViewControls(props: {

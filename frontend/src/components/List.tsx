@@ -1,12 +1,12 @@
 import { For, Show } from "solid-js";
-import type { Card as CardType, Label, ListWithCards } from "../types";
+import type { Card as CardType, Label, ListWithCards } from "../shared/types";
 import Card, { type SideKey } from "./Card";
 import AddForm from "./AddForm";
 import QuickAddPreview from "./QuickAddPreview";
-import { parseQuickAdd } from "../quickAdd";
-import { tip } from "../platform";
-import { focusAdjacentList } from "../listFocus";
-import { isCardDrag } from "../dragTypes";
+import { parseQuickAdd } from "../board/quickAdd";
+import { tip } from "../shared/platform";
+import { focusAdjacentList } from "../board/listFocus";
+import { isCardDrag } from "../shared/dragTypes";
 import RenameInput from "./RenameInput";
 
 interface Props {

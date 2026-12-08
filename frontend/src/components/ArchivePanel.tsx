@@ -1,8 +1,8 @@
 import { For, Show, createSignal, createEffect, onCleanup, type JSX } from "solid-js";
-import { modalDialog } from "../modalDialog";
-import { dialogKeys } from "../dialogKeys";
-import { handleRovingArrow } from "../rovingFocus";
-import { tip } from "../platform";
+import { modalDialog } from "../shared/modalDialog";
+import { dialogKeys } from "../shared/dialogKeys";
+import { handleRovingArrow } from "../shared/rovingFocus";
+import { tip } from "../shared/platform";
 
 interface Props<T extends { id: string }> {
   title: string;

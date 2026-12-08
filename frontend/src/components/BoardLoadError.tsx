@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import { A } from "@solidjs/router";
-import { errorMessage, isNetworkError, isNotFoundError } from "../api";
+import { errorMessage, isNetworkError, isNotFoundError } from "../shared/api";
 
 /// Why a board didn't load: gone (404), or unreachable/failed with Retry —
 /// never "not found" for an outage (ADR-0026).

@@ -5,9 +5,9 @@
 /// auto-focus lands (next animation frame).
 
 import { onCleanup } from "solid-js";
-import { modalDialog } from "../modalDialog";
-import { dialogKeys } from "../dialogKeys";
-import { tip } from "../platform";
+import { modalDialog } from "../shared/modalDialog";
+import { dialogKeys } from "../shared/dialogKeys";
+import { tip } from "../shared/platform";
 
 interface Props {
   message: string;

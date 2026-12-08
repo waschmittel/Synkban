@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-// Drive the touch-drag bridge (src/touchDrag.ts): long-press `srcSel`, then drag
+// Drive the touch-drag bridge (src/shared/touchDrag.ts): long-press `srcSel`, then drag
 // to a point (fx, fy) inside `dstSel` and release. Shared by touch.spec.ts and
 // reorder.spec.ts (the board touch test lives there so it runs serially with the
 // mouse board-reorder tests — PUT /api/boards/order renumbers all boards, so two

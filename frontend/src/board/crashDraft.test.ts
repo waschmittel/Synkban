@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createRoot, createResource } from "solid-js";
-import { api } from "../api";
-import { contentOf } from "../cardContent";
-import type { BoardDetail, Card, Draft } from "../types";
+import { api } from "../shared/api";
+import { contentOf } from "../card/cardContent";
+import type { BoardDetail, Card, Draft } from "../shared/types";
 import { createCrashDraft } from "./crashDraft";
 
 const card = { id: "c1", list_id: "l1", title: "T", description: "", label_ids: [], checklist: [] } as unknown as Card;

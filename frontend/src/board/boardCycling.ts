@@ -1,7 +1,7 @@
 import { batch, createEffect, createResource, createSignal, untrack } from "solid-js";
-import { api } from "../api";
-import { keepOnNetworkError } from "../networkTolerant";
-import type { Board } from "../types";
+import { api } from "../shared/api";
+import { keepOnNetworkError } from "../shared/networkTolerant";
+import type { Board } from "../shared/types";
 
 /// Index `steps` away from `from` in a ring of `length` (wraps both ways).
 export const ringIndex = (from: number, steps: number, length: number) =>

@@ -1,4 +1,4 @@
-import { listDropPosition } from "../positions";
+import { listDropPosition } from "./positions";
 
 const LIST_TYPE = "application/list-id";
 

@@ -1,6 +1,6 @@
 import { createSignal, Show } from "solid-js";
-import { accel, tip } from "../platform";
-import { dueInfo } from "../dueDate";
+import { accel, tip } from "../shared/platform";
+import { dueInfo } from "../card/dueDate";
 import DetailRow from "./DetailRow";
 import DuePicker from "./DuePicker";
 

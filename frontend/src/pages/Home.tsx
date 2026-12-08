@@ -6,24 +6,24 @@ import {
   errorMessage,
   isNetworkError,
   reportActionError,
-} from "../api";
-import { toIso } from "../dueDate";
-import { timeAgo } from "../timeAgo";
-import type { Board } from "../types";
+} from "../shared/api";
+import { toIso } from "../card/dueDate";
+import { timeAgo } from "../shared/timeAgo";
+import type { Board } from "../shared/types";
 import ShortcutHelp from "../components/ShortcutHelp";
 import ArchivePanel from "../components/ArchivePanel";
 import NetworkBanner from "../components/NetworkBanner";
 import WarningBanner from "../components/WarningBanner";
-import { startChangePoller } from "../changePoller";
-import { registerShortcuts, type ShortcutDef } from "../shortcutRouter";
-import { isTypingIn } from "../boardInput";
-import { createConfirm } from "../confirm";
-import { tip } from "../platform";
-import { isLightColor } from "../colorContrast";
-import { gridColumns, gridStep } from "../gridNav";
-import { moveBefore, moveTo } from "../reorder";
-import { createLatestQueue } from "../latestQueue";
-import { keepOnNetworkError } from "../networkTolerant";
+import { startChangePoller } from "../shared/changePoller";
+import { registerShortcuts, type ShortcutDef } from "../shared/shortcutRouter";
+import { isTypingIn } from "../shared/boardInput";
+import { createConfirm } from "../shared/confirm";
+import { tip } from "../shared/platform";
+import { isLightColor } from "../shared/colorContrast";
+import { gridColumns, gridStep } from "../home/gridNav";
+import { moveBefore, moveTo } from "../shared/reorder";
+import { createLatestQueue } from "../home/latestQueue";
+import { keepOnNetworkError } from "../shared/networkTolerant";
 
 const focusedBoardId = () => {
   const active = document.activeElement as HTMLElement | null;
