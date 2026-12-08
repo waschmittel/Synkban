@@ -1,4 +1,4 @@
-import { createSignal, createResource, createEffect, untrack, For, Show, onMount, onCleanup } from "solid-js";
+import { createSignal, createEffect, untrack, For, Show, onMount, onCleanup } from "solid-js";
 import { A } from "@solidjs/router";
 import {
   api,
@@ -23,7 +23,8 @@ import { isLightColor } from "../shared/colorContrast";
 import { gridColumns, gridStep } from "../home/gridNav";
 import { moveBefore, moveTo } from "../shared/reorder";
 import { createLatestQueue } from "../home/latestQueue";
-import { keepOnNetworkError } from "../shared/networkTolerant";
+import { createStoreResource } from "../shared/storeResource";
+import { useBoardHeader } from "../BoardHeaderContext";
 
 const focusedBoardId = () => {
   const active = document.activeElement as HTMLElement | null;
@@ -40,9 +41,13 @@ const boardGridColumns = () => gridColumns(document.querySelector(".board-grid")
 const GAP_HALF = 5; // half of the 10px list gap
 
 export default function Home() {
-  const [boards, { refetch, mutate }] = createResource<Board[]>(
-    keepOnNetworkError(() => api.listBoards(toIso(new Date())))
+  // A store reconciled by board id (ADR-0039): a poll or write re-renders
+  // only the tiles that changed.
+  const { resource: boards, refetch, apply, version } = createStoreResource<Board[], true>(
+    () => true,
+    () => api.listBoards(toIso(new Date())),
   );
+  const header = useBoardHeader();
   const boardList = () => (boards.error ? undefined : boards());
   const [archivedBoards, setArchivedBoards] = createSignal<Board[]>([]);
   const [archiveLoading, setArchiveLoading] = createSignal(false);
@@ -64,7 +69,7 @@ export default function Home() {
 
   // --- Reorder (keyboard and drag & drop) ---
 
-  // Reorders are applied optimistically via mutate() so rapid Shift+Arrow presses
+  // Reorders are applied optimistically via apply() so rapid Shift+Arrow presses
   // compute from the latest order, and PUTs are serialized (latest order wins) so
   // the backend never renumbers concurrently. refetch() only runs once the queue
   // drains, so it can't clobber a newer optimistic order.
@@ -75,25 +80,17 @@ export default function Home() {
   });
   const [pendingFocusBoardId, setPendingFocusBoardId] = createSignal<string | null>(null);
 
-  // Restore focus to a reordered board after the resource re-renders. The
-  // optimistic mutate() AND the later refetch() each recreate the <For> DOM
-  // nodes, so re-focus on every boards() change while a reorder is pending;
+  // Restore focus to a reordered board after each update. `<For>` moves the
+  // tiles' nodes (the optimistic apply(), and the later refetch() if it differs),
+  // which drops focus, so re-focus on every update while a reorder is pending;
   // only clear the pending id once the reorder fully settles (otherwise the
-  // refetch would land focus on a recreated node with no id left to target).
+  // refetch would land with no id left to target).
   createEffect(() => {
-    // Reading an errored resource throws; an uncaught throw in an effect
-    // aborts the effect-queue run and kills later effects on the same tick.
-    try {
-      boards();
-    } catch {
-      return;
-    }
-    // untrack: the effect must fire on *resource* changes only. Tracking the
+    version();
+    // untrack: the effect must fire on *data* updates only. Tracking the
     // pending id makes setting it run the effect straight away — before the
     // refetch it was meant to survive — and the run then clears it, so the
-    // recreated nodes are left with nothing to focus. That is what dropped
-    // focus on every poll refresh (the reorder path got away with it because
-    // its optimistic mutate() lands in the same tick).
+    // moved nodes are left with nothing to focus.
     const id = untrack(pendingFocusBoardId);
     if (!id) return;
     // Synchronously first — the DOM is already patched when a user effect runs,
@@ -109,7 +106,7 @@ export default function Home() {
   /// Shows the new order at once and persists it; focus stays on `boardId`.
   const applyOrder = (boardId: string, reordered: Board[]) => {
     setPendingFocusBoardId(boardId);
-    mutate(reordered);
+    apply(() => reordered);
     reorderQueue.push(reordered.map((b) => b.id));
   };
 
@@ -240,7 +237,7 @@ export default function Home() {
     if (!ok) return;
     try {
       await api.archiveBoard(id);
-      refetch();
+      apply((list) => list.filter((b) => b.id !== id));
       refreshArchived();
     } catch (err) {
       reportActionError(err, "Could not archive board");
@@ -260,6 +257,7 @@ export default function Home() {
         reportActionError(err, failure);
       }
     };
+  // Back at its old position, with stats the response lacks: refetch (reconciled).
   const handleRestore = archivedBoardAction("Restore failed", (id) => api.restoreBoard(id), () => refetch());
   const handleDeleteArchived = archivedBoardAction("Delete failed", (id) => api.deleteBoard(id));
 
@@ -278,9 +276,10 @@ export default function Home() {
     const title = newTitle().trim();
     if (!title) return;
     try {
-      await api.createBoard(title);
+      const board = await api.createBoard(title);
       closeAddForm();
-      refetch();
+      // Last (max position + 1), empty, just written.
+      apply((list) => [...list, { ...board, stats: board.stats ?? { cards: 0, overdue: 0, edited_at: Date.now() } }]);
     } catch (err) {
       reportActionError(err, "Could not create board");
     }
@@ -298,10 +297,9 @@ export default function Home() {
     const stopPoller = startChangePoller({
       shouldSkip: reorderQueue.busy,
       onChange: async () => {
-        // The refetch recreates the grid's <For> nodes, so an auto-refresh
-        // would otherwise drop the keyboard user's focus onto <body>. (The
-        // poller's first tick always fires — its remembered mtime starts at 0 —
-        // so this hits every Home page left open for one interval.)
+        // A tile the refetch moves (reordered elsewhere) loses focus; put it
+        // back. (The poller's first tick always fires — its remembered mtime
+        // starts at 0 — so this runs on every Home page left open.)
         const focused = focusedBoardId();
         if (focused) setPendingFocusBoardId(focused);
         refetch();
@@ -364,12 +362,11 @@ export default function Home() {
       },
     });
 
-    const handleToggleShortcuts = () => setShowHelp((v) => !v);
-    document.addEventListener("toggle-shortcuts", handleToggleShortcuts as EventListener);
+    const unregisterHeader = header.registerActions({ toggleHelp: () => setShowHelp((v) => !v) });
     onCleanup(() => {
       stopPoller();
       dispose();
-      document.removeEventListener("toggle-shortcuts", handleToggleShortcuts as EventListener);
+      unregisterHeader();
     });
   });
 

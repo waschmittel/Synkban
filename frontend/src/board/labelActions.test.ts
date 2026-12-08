@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { api, ApiError, actionError, clearActionError } from "../shared/api";
 import type { ConfirmHelper } from "../shared/confirm";
-import type { Label, ListWithCards } from "../shared/types";
+import type { Label, ListWithCards, UpdateLabel } from "../shared/types";
 import { countLabelled, createLabelActions, mergeLabelsMessage } from "./labelActions";
 
 const label = (id: string, name: string): Label => ({ id, name, color: "#ffffff" });
@@ -12,16 +12,20 @@ const lists = [
 const labels = [label("x", "**Bug**"), label("y", "feature")];
 
 function setup(confirmed = true) {
-  const refetch = vi.fn();
+  const store = {
+    createLabel: vi.fn((name: string) => api.createLabel("b", name)),
+    updateLabel: vi.fn(async (id: string, data: UpdateLabel) => void (await api.updateLabel(id, data))),
+    deleteLabel: vi.fn((id: string) => api.deleteLabel(id)),
+    reorderLabels: vi.fn((ids: string[]) => api.reorderLabels("b", ids)),
+  };
   const ask = vi.fn().mockResolvedValue(confirmed);
   const actions = createLabelActions({
-    boardId: () => "b",
+    store,
     labels: () => labels,
     lists: () => lists,
-    refetch,
     confirm: { ask } as unknown as ConfirmHelper,
   });
-  return { actions, refetch, ask };
+  return { actions, store, ask };
 }
 
 describe("label helpers", () => {
@@ -47,11 +51,10 @@ describe("createLabelActions", () => {
 
   it("renames without asking when the name is free", async () => {
     const update = vi.spyOn(api, "updateLabel").mockResolvedValue(label("x", "Defect"));
-    const { actions, refetch, ask } = setup();
+    const { actions, ask } = setup();
     await actions.rename("x", "Defect");
     expect(ask).not.toHaveBeenCalled();
-    expect(update).toHaveBeenCalledWith("x", { name: "Defect", merge: false });
-    expect(refetch).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledExactlyOnceWith("x", { name: "Defect", merge: false });
   });
 
   it("merges onto another label's name only after confirming", async () => {
@@ -61,17 +64,16 @@ describe("createLabelActions", () => {
     expect(declined.ask).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: "Merge labels", danger: true }));
     expect(update).not.toHaveBeenCalled();
 
-    const { actions, refetch } = setup(true);
+    const { actions } = setup(true);
     await actions.rename("x", " FEATURE ");
-    expect(update).toHaveBeenCalledWith("x", { name: " FEATURE ", merge: true });
-    expect(refetch).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledExactlyOnceWith("x", { name: " FEATURE ", merge: true });
   });
 
-  it("reports failed writes instead of throwing, and does not refetch", async () => {
+  it("reports failed writes instead of throwing", async () => {
     vi.spyOn(api, "deleteLabel").mockRejectedValue(new ApiError("nope", 500));
-    const { actions, refetch } = setup();
-    await actions.remove("x");
-    expect(refetch).not.toHaveBeenCalled();
+    const { actions, store } = setup();
+    await expect(actions.remove("x")).resolves.toBeUndefined();
+    expect(store.deleteLabel).toHaveBeenCalledWith("x");
     expect(actionError()).toContain("nope");
   });
 

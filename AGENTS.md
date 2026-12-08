@@ -56,15 +56,15 @@ After any change:
 - `shared/api.ts` is the only backend access (`ApiError`, `isNetworkError`, `isNotFoundError`, `serverUnreachable`, `onReconnect`, `reportActionError`; ADR-0026); `shared/types.ts` re-exports the API types generated from `models.rs` (`shared/generated/api.ts`, never hand-edited) and holds only frontend-defined shapes (`Draft`; ADR-0037). All styles in `styles/app.css` (no modules/Tailwind/CSS-in-JS). The `src/` root keeps only entries (`index.tsx`, `App.tsx`, contexts); every module lives in one folder, its `*.test.ts` next to it:
   - `pages/` `Home`, `Board` (coordinator; Kanban or Notes mode, ADR-0022: `NotesView` reuses `List`/`Card` as master and `CardDetail variant="pane"` as detail).
   - `components/` leaf and section components (cards, lists, CardDetail sections, dialogs, drawers, `NetworkBanner`, `WarningBanner`).
-  - `board/` `Board`'s `create…` primitives (`notesSelection`, `boardFilter`, `boardCycling`, `cardArchive`, `crashDraft`, `labelActions`, `boardShortcuts` keymap, `listDrag`) plus board-only logic: `focusRestoration` (ADR-0010), `boardView` (ADR-0021), `notesView` (ADR-0022), `quickAdd` (`#label`/`due:` tokens, ADR-0025), `listFocus` (ADR-0027), `positions`, `filter`.
+  - `board/` `Board`'s `create…` primitives (`boardStore` — the open board as a store, writes apply responses in place, ADR-0039; `boardUpdates` its pure helpers; `notesSelection`, `boardFilter`, `boardCycling`, `cardArchive`, `crashDraft`, `labelActions`, `boardShortcuts` keymap, `listDrag`) plus board-only logic: `focusRestoration` (ADR-0010), `boardView` (ADR-0021), `notesView` (ADR-0022), `quickAdd` (`#label`/`due:` tokens, ADR-0025), `listFocus` (ADR-0027), `positions`, `filter`.
   - `card/` card detail logic: `cardContent`/`cardDraft` (ADR-0024), `diff` (ADR-0005), `dueDate` (ADR-0023), `checklist`, `fileDrop`, `imageRefs`.
   - `editor/` ProseMirror description editor: `schema.json` (also compiled into `backend/src/schema.rs`), `schema`, `proseEditor`, `editorMenu`/`editorToolbar`/`popupMenu`, `editorSearch`, `links`, `tables`, `footnotes`, `highlights`/`alerts`, `pmHelpers`, … (ADR-0015–0017, 0020, 0029–0031); `editor/lua/` runnable Lua blocks (ADR-0028); DOM goldens in `editor/__snapshots__/`.
   - `home/` Home-only helpers (`gridNav`, `latestQueue`).
-  - `shared/` cross-cutting: `platform`, `shortcutRouter`, `boardInput` (`isInInput`), `focusTrap`/`dialogKeys`/`overlayLayers`/`modalDialog`/`floatingPopup` (ADR-0009, ADR-0033), `changePoller`/`networkTolerant` (ADR-0026), `settings`/`theme` (ADR-0002/0013), `colorContrast` (ADR-0032), `touchDrag`/`dragTypes` (ADR-0011), `rovingFocus`, `mdInput`, `reorder`, `timeAgo`, `confirm`.
-- Contexts: `LabelDrawerContext` (`useLabelDrawer`), `BoardHeaderContext` (`useBoardHeader`), wrapped in `App.tsx`.
+  - `shared/` cross-cutting: `platform`, `shortcutRouter`, `boardInput` (`isInInput`), `focusTrap`/`dialogKeys`/`overlayLayers`/`modalDialog`/`floatingPopup` (ADR-0009, ADR-0033), `changePoller`/`networkTolerant` (ADR-0026), `storeResource` (`createResource` reconciled by id, ADR-0039), `settings`/`theme` (ADR-0002/0013), `colorContrast` (ADR-0032), `touchDrag`/`dragTypes` (ADR-0011), `rovingFocus`, `mdInput`, `reorder`, `timeAgo`, `confirm`.
+- Contexts: `LabelDrawerContext` (`useLabelDrawer`), `BoardHeaderContext` (`useBoardHeader`; pages `registerActions({ toggleHelp, commitRename })` for the header's buttons), wrapped in `App.tsx`; `BoardStoreProvider` (`useBoardStore`) inside `Board`. Cross-component calls are explicit (context methods, callbacks, `CardDetailControl`), never document-wide `CustomEvent`s.
 - Inputs auto-focus with `ref={(el) => requestAnimationFrame(() => el.focus())}`, not `autofocus`. Focus styles use `:focus`, not `:focus-visible` (Safari/WebView).
 - Card/label titles support `**bold**`/`*italic*` via `renderTitle()` (`innerHTML`; stored as markdown) and `handleMarkdownShortcut` on plain inputs.
-- Board colour: `--board-color` set from `Board.tsx`; `.app-header` always keeps white text/icons (capping only excessive header lightness via `oklch(from var(--board-color) min(l, 0.54) c h)` light / `min(l, 0.62)` dark with full chroma), Home tiles (`.board-card--light`) preserve the user's colour and adapt ink via WCAG luminance, floating board controls (`.add-list-wrapper`, `.board-page .loading`) use real surfaces / `--color-text` rather than translucent white on `.board-page`, and highlights (`.card:focus`, `.card--selected`, `::selection`, `--color-accent`) stay close to `--board-color` (ADR-0013, ADR-0032). `BoardColorPicker` is a native colour input (live preview, commit on change, reset). Board rename is inline in the header (`BoardHeaderContext`, `commit-board-rename` event). The `.board-dock` pill must stay capped and scrollable (`max-width`, `overflow-x: auto`, active dot scrolled into view) — uncapped it hung off both edges past ~60 boards (`e2e/board.spec.ts`).
+- Board colour: `--board-color` set from `Board.tsx`; `.app-header` always keeps white text/icons (capping only excessive header lightness via `oklch(from var(--board-color) min(l, 0.54) c h)` light / `min(l, 0.62)` dark with full chroma), Home tiles (`.board-card--light`) preserve the user's colour and adapt ink via WCAG luminance, floating board controls (`.add-list-wrapper`, `.board-page .loading`) use real surfaces / `--color-text` rather than translucent white on `.board-page`, and highlights (`.card:focus`, `.card--selected`, `::selection`, `--color-accent`) stay close to `--board-color` (ADR-0013, ADR-0032). `BoardColorPicker` is a native colour input (live preview, commit on change, reset). Board rename is inline in the header (`BoardHeaderContext`, `commitRename` action). The `.board-dock` pill must stay capped and scrollable (`max-width`, `overflow-x: auto`, active dot scrolled into view) — uncapped it hung off both edges past ~60 boards (`e2e/board.spec.ts`).
 
 ### Decisions index (`docs/adr/`)
 
@@ -79,7 +79,7 @@ After any change:
 | 0007 | Card content saved atomically |
 | 0008 | Accelerator shortcuts, key selection |
 | 0009 | Dialog focus & key ownership |
-| 0010 | Refetch keeps focus & typing |
+| 0010 | Board updates keep focus & typing |
 | 0011 | Native drag & drop |
 | 0012 | PDF/A export |
 | 0013 | Dark mode |
@@ -108,6 +108,7 @@ After any change:
 | 0036 | Typed description read model (`doc/`): lenient parse at read, strict schema at write |
 | 0037 | API types generated from `models.rs` (`ts-rs`, `shared/generated/api.ts`, freshness golden) |
 | 0038 | Request fields parsed into validated types (`fields.rs`); persisted models stay lenient; first broken field in body order wins |
+| 0039 | The open board is a store updated in place (`boardStore.ts`, `storeResource.ts`): writes apply responses, reloads reconcile |
 
 ## Data model (summary)
 
@@ -185,6 +186,7 @@ DELETE /api/cards/:cid/attachments/:att_id    → 204 (also strips inline refere
 
 - Reading an errored SolidJS resource throws; guard it in effects (ADR-0010) and distinguish `isNotFoundError` from `isNetworkError` rather than falling back to empty/not-found states (ADR-0026).
 - Concurrent requests must not overwrite newer global state (`api.ts` uses `seq > lastFailureSeq`), and pages must not trigger `refetch()` from `onReconnect` (causes a loop with sibling mount requests; ADR-0026).
+- Board writes apply the server's response to the store (`store.updateCard(…)` etc.), not `refetch()`; reload only when the response doesn't carry the effect (label merge, archive restore), and it reconciles. Store rows are live proxies updated in place: effects must track the fields they use (the root never changes), copy arrays into local edit state, never mutate them (ADR-0039).
 - E2E tests: wait for animations/`networkidle`, dialog/overlay focus (`toBeFocused()`) and close (`toHaveCount(0)`), arm `waitForEvent("filechooser")` before an awaited UI step when triggering via raw `keyboard.press()`, blur onto focusable elements inside `focusTrap`, use `expect.poll`/`toPass` for scroll, layout, drag-and-drop, and API persistence after UI mutations, and run the full `pnpm run test:e2e` suite after shared-UI/menu changes (ADR-0018).
 - Position gaps are fine; don't normalise.
 - A card/list lookup scans directories (no index).

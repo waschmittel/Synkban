@@ -13,7 +13,8 @@ export interface BoardShortcutTarget {
   archive: CardArchive;
   help: { isOpen: () => boolean; close: () => void; toggle: () => void };
   colorPicker: { isOpen: () => boolean; close: () => void };
-  cardOpen: () => boolean;
+  /// The card dialog (Kanban): open, and asked to close through its unsaved guard.
+  card: { isOpen: () => boolean; requestClose: () => void };
   renamingListId: () => string | null;
   setRenamingListId: (id: string | null) => void;
   header: { renaming: () => boolean; setRenaming: (v: boolean) => void };
@@ -112,11 +113,7 @@ export function registerBoardShortcuts(t: BoardShortcutTarget): () => void {
     // Fires when focus is outside the modal (e.g. on <body> after a dialog
     // closed). Ask CardDetail to close so its unsaved-changes guard runs —
     // closing directly here would discard dirty state without confirmation.
-    {
-      key: "Escape",
-      canFire: t.cardOpen,
-      handler: () => document.dispatchEvent(new CustomEvent("request-card-close")),
-    },
+    { key: "Escape", canFire: t.card.isOpen, handler: t.card.requestClose },
     { key: "Escape", canFire: () => !!t.renamingListId(), handler: () => t.setRenamingListId(null) },
     { key: "Escape", canFire: t.header.renaming, handler: () => t.header.setRenaming(false) },
     // Notes: Esc from anywhere (pane background, title bar, …) brings the

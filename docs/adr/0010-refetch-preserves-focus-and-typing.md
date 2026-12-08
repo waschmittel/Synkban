@@ -1,17 +1,26 @@
-# A refetch must not cost the user their focus or their typing
+# A board update must not cost the user their focus or their typing
 
-Home and Board poll `GET /api/changes` every 15s (`changePoller.ts` owns interval, last-mtime memory and error swallowing; Board watches its own board's mtime, Home skips ticks during a reorder). A changed mtime triggers a full refetch, which hands `<For>` a new payload and recreates every node.
+Home and Board poll `GET /api/changes` every 15s (`changePoller.ts` owns interval, last-mtime memory and error swallowing; Board watches its own board's mtime, Home skips ticks during a reorder). A changed mtime triggers a refetch. Both pages hold their data in a store reconciled by id (ADR-0039), so a refetch or a write re-renders only the rows that changed; the rest keep their DOM nodes, focus, scroll and half-typed inputs.
 
 ## Why
 
-Recreated DOM drops keyboard focus onto `<body>` (the next shortcut goes nowhere) and tears down forms mid-word. The poller's first tick always fires, so every page left open for one interval hit this.
+Focus that falls to `<body>` sends the next shortcut nowhere; a form torn down mid-word loses the word. The poller's first tick always fires, so every page left open for one interval exercises this. Before the store, every refetch re-created every node and all of the rules below (and more) were needed on every update.
 
 ## Rules
 
-- **Capture the focused card/board before refetching** and restore it via `pendingFocusCardId` (`focusRestoration.ts`; Home has the same shape). After add, the new card is focused; after archive, the next sibling (or previous); after a move, the moved card.
-- The restore effect **untracks** the pending id (tracking it makes setting it run the effect before the refetch it must survive) and focuses **synchronously first, then again in a `requestAnimationFrame`** — deferring all of it leaves one frame on `<body>`, enough to swallow a fast second `Shift+Arrow` (flaky keyboard-move specs).
-- **`preserve` yields to typing:** it bails when an editable element is focused, so a slow create round-trip can't yank the caret out of a form the user reopened.
-- **`AddForm` keeps all three pieces of state in module scope** keyed by `draftKey`: draft text, open/closed, and which form owns the caret (`focusedKey`; cleared only when blur lands on a *live* element, because removing a focused input doesn't reliably blur). On re-mount it re-focuses only if nothing else claimed focus by the next frame. The add-list form needs a key too (`list:${boardId}`). Only one form is open at a time (`open()` closes the others, drafts kept); blur alone doesn't close (clicking Add blurs the input), so `n`/`l` re-focus an open form instead of clicking a trigger that no longer exists.
-- **Errored resources throw when read.** An uncaught throw in a `createEffect` aborts the effect-queue run, silently skipping later effects. Check `resource.error` first or try/catch (`focusRestoration.ts`, `Home.tsx`, `Board.tsx`, `SettingsDialog.tsx`). To keep loaded views alive across transient network outages, `Board` and `Home` resource fetchers return the previous `value` on network errors (`isNetworkError`) and failed `AddForm` submits restore their typed draft and reopen (ADR-0026).
+What still needs restoring are the nodes an update **moves or re-creates**: a card moved within its list (`<For>` moves the node, which drops focus) or to another list (a new node there), a list moved, a new card, an archived card's neighbour.
+
+- **Focus after the update is applied** (`focusRestoration.ts`). Store writes patch the DOM synchronously, so callers focus right after: `restore(id)` focuses **synchronously, then again in a `requestAnimationFrame`** — deferring all of it leaves one frame on `<body>`, enough to swallow a fast second `Shift+Arrow`. After add, the new card is focused; after archive, the next sibling (or previous); after a key move, the moved card.
+- **Polls, Retry and list moves keep the focused card** (`keep(update)`): the card focused before is focused again only if the update took its node (focus fell to `<body>`) — a card moved elsewhere stays focused; a focus the user moved on is left alone (`e2e/store.spec.ts`).
+- **`restore` yields to typing:** it bails when an editable element is focused, so a slow create round-trip can't yank the caret out of a form the user reopened.
+- **`AddForm` keeps its draft text and open state in module scope** keyed by `draftKey`, for the re-mounts that remain (Notes tab switch, mode switch, leaving and re-entering a board). The add-list form needs a key too (`list:${boardId}`). Only one form is open at a time (`open()` closes the others, drafts kept); blur alone doesn't close (clicking Add blurs the input), so `n`/`l` re-focus an open form instead of clicking a trigger that no longer exists.
+- **Home** re-focuses a reordered tile after every update while a reorder is pending (`version()`, untracked pending id: tracking it would run the effect before the update it must survive), and keeps a focused tile across polls.
+- **Errored resources throw when read.** An uncaught throw in a `createEffect` aborts the effect-queue run, silently skipping later effects. Check `resource.error` first or try/catch (`Home.tsx`, `Board.tsx`, `SettingsDialog.tsx`). Loaded views survive transient outages (`keepOnNetworkError`) and failed `AddForm` submits restore their typed draft and reopen (ADR-0026).
 - `.board-page` has `tabindex="-1"` as a focus fallback; Escape unfocuses a card to it, not to `<body>`.
-- Covered by `changePoller.test.ts`, `e2e/addform.spec.ts`, `e2e/focus.spec.ts`.
+- Covered by `focusRestoration.test.ts`, `changePoller.test.ts`, `e2e/addform.spec.ts`, `e2e/focus.spec.ts`, `e2e/store.spec.ts`, `e2e/reorder.spec.ts`.
+
+## No longer needed (removed with ADR-0039)
+
+- A pending card id re-applied by an effect watching the board resource (`capturePending`/`preserve`): the update is synchronous, so focus follows it directly.
+- `AddForm` reclaiming the caret on re-mount (`focusedKey`): updates no longer re-mount a focused form.
+- Re-focusing the Notes master card after a list rename, re-applying list scroll offsets after each refetch (now only after the load-error screen), and refetching on card-dialog close.

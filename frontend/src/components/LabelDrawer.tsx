@@ -13,7 +13,7 @@ interface Props {
   onRename: (labelId: string, name: string) => void;
   onChangeColor: (labelId: string, color: string) => void;
   onDelete: (labelId: string) => void;
-  /// Persist a new label order (full list of ids). Resolves once the board refetched.
+  /// Persist a new label order (full list of ids). Resolves once the board shows it.
   onReorder: (ids: string[]) => Promise<void>;
 }
 

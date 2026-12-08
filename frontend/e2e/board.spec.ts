@@ -132,18 +132,20 @@ test("ArrowRight/ArrowLeft remembers vertical row across shorter and empty lists
 });
 
 test("create board from home page and open it", async ({ page }) => {
+  // Unique: the suite shares one server (and `--repeat-each` reruns this).
+  const title = `Created via UI ${Date.now()}`;
   await page.goto("/");
 
   await page.locator(".add-board, .empty-state .btn-primary").first().click();
-  await page.locator(".add-board-form input").fill("Created via UI");
+  await page.locator(".add-board-form input").fill(title);
   await page.locator(".add-board-form input").press("Enter");
 
-  const boardCard = page.locator(".board-card", { hasText: "Created via UI" });
+  const boardCard = page.locator(".board-card", { hasText: title });
   await expect(boardCard).toBeVisible();
 
   await boardCard.click();
   await expect(page).toHaveURL(/\/board\/.+/);
-  await expect(page.locator(".app-header")).toContainText("Created via UI");
+  await expect(page.locator(".app-header")).toContainText(title);
 });
 
 test("add list and card through the UI, persists after reload", async ({

@@ -89,7 +89,7 @@ export function createNotesSelection(o: {
     if (next === "notes") {
       enter();
       requestAnimationFrame(() => focusMaster(cardId()));
-    } else if (shown) o.focus.preserve(shown);
+    } else if (shown) o.focus.restore(shown);
     api.updateBoard(b.id, { mode: next }).catch((err) => reportActionError(err, "Could not save view mode"));
   };
 
@@ -159,12 +159,18 @@ export function createNotesSelection(o: {
     }
   };
 
-  // Keep the selection valid across refetches (moves, archives, deletions,
-  // other devices): see `resolveSelection`.
+  // Keep the selection valid across updates (moves, archives, deletions,
+  // other devices): see `resolveSelection`. The board is a store updated in
+  // place (ADR-0039), so track what the selection depends on — which cards
+  // are in which list, in what order — not just the board object.
   createEffect(() => {
     if (!active() || o.board.error) return;
     const b = o.board();
     if (!b || b.id !== o.boardId()) return;
+    for (const l of b.lists) {
+      void l.id;
+      for (const c of l.cards) void c.id;
+    }
     untrack(() => {
       const sel = resolveSelection(b.lists, { listId: listId(), cardId: cardId(), index }, paneDirty());
       if (sel.removed) setRemoved(true);

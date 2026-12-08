@@ -37,6 +37,7 @@ import UnsavedDialog from "./UnsavedDialog";
 import HistoryDialog from "./HistoryDialog";
 import ExportPdfDialog from "./ExportPdfDialog";
 import DetailRow from "./DetailRow";
+import { useBoardStore } from "../board/boardStore";
 import EditorSearchBar from "./EditorSearchBar";
 
 /// Handle the Notes pane hands to its board (ADR-0022).
@@ -48,6 +49,9 @@ export interface CardDetailControl {
   focusDescription: () => void;
   /// Esc: back to the master card, asking first when dirty.
   leave: () => void;
+  /// Modal: Esc with the focus outside it (board keymap): closes the topmost
+  /// thing inside first, then the modal through its unsaved guard.
+  requestClose: () => void;
 }
 
 interface Props {
@@ -65,8 +69,6 @@ interface Props {
   removed?: boolean;
   /// Pane: bring a removed card back; resolves false if that failed.
   onRestore?: () => Promise<boolean>;
-  /// Pane: attachments changed (the board refreshes its badges).
-  onAttachmentsChanged?: () => void;
   control?: (c: CardDetailControl) => void;
   /// Unsaved edits are kept as a draft of this board while dirty (ADR-0024).
   boardId?: string;
@@ -107,6 +109,7 @@ function Banner(props: ParentProps<{ class?: string; alert?: boolean; action: st
 
 export default function CardDetail(props: Props) {
   const pane = props.variant === "pane";
+  const store = useBoardStore();
   let editorRef!: HTMLDivElement;
   let titleInputRef!: HTMLInputElement;
   let openDuePicker: (() => void) | undefined;
@@ -160,7 +163,8 @@ export default function CardDetail(props: Props) {
   const [showUnsavedDialog, setShowUnsavedDialog] = createSignal(false);
   const [showHistory, setShowHistory] = createSignal(false);
   const [showExport, setShowExport] = createSignal(false);
-  const [attachments, setAttachments] = createSignal<Attachment[]>(props.card.attachments ?? []);
+  // A copy: the card is a live store row (ADR-0039); the modal keeps what it opened with.
+  const [attachments, setAttachments] = createSignal<Attachment[]>([...(props.card.attachments ?? [])]);
   /// Uploads in flight (several files can go at once).
   const [uploads, setUploads] = createSignal(0);
   const uploading = () => uploads() > 0;
@@ -219,17 +223,16 @@ export default function CardDetail(props: Props) {
       onOpenSearch: () => triggerSearch(),
     });
     setSearchHost(createSearchSlot(editorRef));
-    props.control?.({ dirty, confirmLeave, focusDescription: () => view?.focus(), leave: () => guardedClose() });
-    // The board keymap (`board/boardShortcuts.ts`) dispatches this when Escape
-    // fires while the modal is open but focus is outside it (e.g. on <body>) —
-    // route through the dirty guard instead of closing unconditionally.
-    document.addEventListener("request-card-close", handleCloseRequest);
+    props.control?.({
+      dirty,
+      confirmLeave,
+      focusDescription: () => view?.focus(),
+      leave: () => guardedClose(),
+      requestClose: handleCloseRequest,
+    });
   });
 
-  onCleanup(() => {
-    view?.destroy();
-    document.removeEventListener("request-card-close", handleCloseRequest);
-  });
+  onCleanup(() => view?.destroy());
 
   // --- Pane: load / revert / external changes ---
 
@@ -244,9 +247,10 @@ export default function CardDetail(props: Props) {
   const load = (card: Card) => {
     setBase(contentOf(card));
     setTitle(card.title);
-    setSelectedLabelIds(card.label_ids ?? []);
+    // Copies: the card is a live store row, the edits must not follow it.
+    setSelectedLabelIds([...(card.label_ids ?? [])]);
     setDueDate(card.due_date ?? "");
-    setChecklist(card.checklist ?? []);
+    setChecklist((card.checklist ?? []).map((i) => ({ ...i })));
     setChecklistOpen(false);
     setEditorDoc(card.description);
     setConflict(null);
@@ -256,17 +260,18 @@ export default function CardDetail(props: Props) {
   /// Back to the saved state (the stored card, with any newer stored version).
   const revert = () => load(conflict() ?? props.card);
 
-  // Snapshot being saved right now: its refetch must not look like a foreign
-  // change, even though it lands before `base` is rebased.
+  // Snapshot being saved right now: its response, applied to the board before
+  // `base` is rebased, must not look like a foreign change.
   let saving: Content | null = null;
 
   if (pane) {
+    // The card is a store row updated in place (ADR-0039): track its content
+    // and attachments, not the object, which stays the same.
     createEffect(
       on(
-        () => props.card,
-        (card) => {
-          setAttachments(card.attachments ?? []);
-          const incoming = contentOf(card);
+        (): [Card, Content, Attachment[]] => [props.card, contentOf(props.card), [...(props.card.attachments ?? [])]],
+        ([card, incoming, atts]) => {
+          setAttachments(atts);
           if (sameContent(incoming, base())) return;
           if (saving && sameContent(incoming, saving)) return setBase(saving);
           if (dirty()) setConflict(card);
@@ -347,7 +352,7 @@ export default function CardDetail(props: Props) {
   /// Adds (or replaces) one the server just stored.
   const addAttachment = (att: Attachment) => {
     setAttachments((prev) => [...prev.filter((a) => a.id !== att.id), att]);
-    props.onAttachmentsChanged?.();
+    store?.attachmentAdded(props.card.id, att);
   };
 
   const uploadFile = async (file: File): Promise<Attachment | undefined> => {
@@ -412,7 +417,7 @@ export default function CardDetail(props: Props) {
       setBase((b) => ({ ...b, description: stripImageRefs(b.description, attId) }));
       if (view) removeImages(view, attId);
       setAttachments((prev) => prev.filter((a) => a.id !== attId));
-      props.onAttachmentsChanged?.();
+      store?.attachmentRemoved(props.card.id, attId);
     } catch (err) {
       setDetailError(`Could not remove attachment: ${errorMessage(err)}`);
       reportActionError(err, "Could not remove attachment");

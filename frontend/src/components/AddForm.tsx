@@ -14,16 +14,12 @@ interface Props {
   valid?: (value: string) => boolean;
 }
 
-// Every board refetch hands <For> a fresh payload, so the list rows — and this
-// component with them — are torn down and re-created mid-typing. The draft
-// text, the open state and the caret all have to outlive that, which is why
-// they live in module scope keyed by `draftKey` rather than in the instance.
+// The form is re-created whenever its list is (a Notes tab switch, the other
+// mode, leaving the board and coming back; board updates keep it, ADR-0039).
+// The draft text and the open state outlive that in module scope, keyed by
+// `draftKey`, rather than in the instance.
 const drafts = new Map<string, string>();
 const openForms = new Set<string>();
-// Form whose input holds the caret. Only cleared when focus demonstrably moved
-// to another live element: a re-render removes the focused input without firing
-// a reliable blur, and that case is exactly the one we need to remember.
-let focusedKey: string | null = null;
 // Only one form is open at a time: opening one closes the others, like Escape.
 // Each instance registers its `close` under its key (a re-created instance
 // simply replaces the old registration).
@@ -66,7 +62,6 @@ export default function AddForm(props: Props) {
   const close = () => {
     setActive(false);
     markOpen(false);
-    if (focusedKey === props.draftKey) focusedKey = null;
   };
 
   if (props.draftKey) {
@@ -95,25 +90,11 @@ export default function AddForm(props: Props) {
     if (e.key === "Escape") close();
   };
 
+  // Only a form the user opened takes the caret; a re-created one doesn't.
   const focusRef = (el: HTMLInputElement) => {
-    const byUser = openedByUser;
+    if (!openedByUser) return;
     openedByUser = false;
-    const reclaim = !!props.draftKey && focusedKey === props.draftKey;
-    if (!byUser && !reclaim) return;
-    requestAnimationFrame(() => {
-      // A re-created form only takes the caret back if nothing else claimed it
-      // first — a card that was focused before the refetch gets restored too,
-      // and it was there before this form was.
-      if (!byUser && document.activeElement !== document.body) return;
-      el.focus();
-    });
-  };
-
-  const handleBlur = () => {
-    queueMicrotask(() => {
-      const next = document.activeElement;
-      if (next && next !== document.body) focusedKey = null;
-    });
+    requestAnimationFrame(() => el.focus());
   };
 
   return (
@@ -140,8 +121,6 @@ export default function AddForm(props: Props) {
           placeholder={props.placeholder}
           value={value()}
           onInput={(e) => updateValue(e.currentTarget.value)}
-          onFocus={() => { focusedKey = props.draftKey ?? null; }}
-          onBlur={handleBlur}
         />
         {props.preview?.(value())}
         <div class="add-form-actions">

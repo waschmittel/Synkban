@@ -1,8 +1,8 @@
 import { test, expect } from "@playwright/test";
 
-// Every board refetch recreates the <For> rows (a fresh JSON payload means new
-// item references), which unmounts and remounts each list's AddForm. These
-// specs pin the two ways that used to eat a half-typed card title.
+// Board refetches used to recreate every list row, and each list's AddForm with
+// it; the store now reconciles in place (ADR-0039). These specs pin the two ways
+// that used to eat a half-typed card title.
 
 test("add-card form survives a background poll refetch", async ({ page, request }) => {
   const board = await (

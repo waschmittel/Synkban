@@ -187,6 +187,7 @@ tc/
 │       │   ├── mdInput.ts            # **bold**/*italic* Ctrl+B/I shortcut helper
 │       │   ├── changePoller.ts       # mtime poll protocol (Home + Board)
 │       │   ├── networkTolerant.ts    # Resource fetchers that keep data across outages
+│       │   ├── storeResource.ts      # createResource in a store, reconciled by id
 │       │   ├── focusTrap.ts          # Dialog focus containment
 │       │   ├── dialogKeys.ts         # Capture-phase dialog key-ownership stack
 │       │   ├── overlayLayers.ts      # Overlay stacking registry & open notifications
@@ -221,10 +222,11 @@ tc/
 │       │   ├── labelActions.ts       # Label drawer writes (merge confirm)
 │       │   ├── listDrag.ts           # List drag placeholder + drop position
 │       │   ├── neighborCard.ts       # Card focused after archiving
-│       │   ├── boardWrites.ts        # write-then-refetch helpers
+│       │   ├── boardStore.ts         # The open board as a store; writes apply responses
+│       │   ├── boardUpdates.ts       # Pure helpers applying responses to a BoardDetail
 │       │   ├── positions.ts          # Fractional indexing math
 │       │   ├── filter.ts             # Card-filter predicate
-│       │   ├── focusRestoration.ts   # Card focus restoration across refetch
+│       │   ├── focusRestoration.ts   # Card focus after moves, adds, archives, polls
 │       │   └── boardView.ts, notesView.ts, listFocus.ts, quickAdd.ts
 │       ├── components/
 │       │   ├── AddForm.tsx           # Reusable inline add form with auto-focus
@@ -267,7 +269,7 @@ tc/
 
 ### Frontend rendering
 
-SolidJS uses fine-grained reactivity — no virtual DOM. Components use `createResource` for async data fetching with built-in `refetch`. State changes trigger minimal DOM updates. Component-level state is split: `Board.tsx` is the coordinator (signals + handlers + global keyboard), while presentation lives in focused leaf components (drawer, modals, filter bar, etc.) so each file stays small and testable.
+SolidJS uses fine-grained reactivity — no virtual DOM. Components use `createResource` for async data fetching; the open board and Home's board list live in a store (`createStoreResource`) that writes update from their responses and refetches `reconcile` by id, so only changed rows re-render (ADR-0039). Component-level state is split: `Board.tsx` is the coordinator (signals + handlers + global keyboard), while presentation lives in focused leaf components (drawer, modals, filter bar, etc.) so each file stays small and testable.
 
 ### Drag-and-drop
 

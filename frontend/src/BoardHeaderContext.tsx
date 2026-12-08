@@ -6,6 +6,13 @@ export interface BoardHeaderControls {
   right: () => JSX.Element;
 }
 
+/// What the header's own buttons and inputs call on the page shown.
+export interface HeaderActions {
+  toggleHelp: () => void;
+  /// Board: the inline title rename was committed (Enter or blur).
+  commitRename?: () => void;
+}
+
 interface BoardHeaderContextValue {
   isOnBoard: () => boolean;
   setIsOnBoard: (v: boolean) => void;
@@ -17,6 +24,10 @@ interface BoardHeaderContextValue {
   setRenameValue: (v: string) => void;
   controls: () => BoardHeaderControls | null;
   setControls: (c: BoardHeaderControls | null) => void;
+  /// A page registers its actions while mounted; returns the unregister.
+  registerActions: (a: HeaderActions) => () => void;
+  toggleHelp: () => void;
+  commitRename: () => void;
 }
 
 const BoardHeaderContext = createContext<BoardHeaderContextValue>();
@@ -27,6 +38,15 @@ export function BoardHeaderProvider(props: ParentProps) {
   const [renaming, setRenaming] = createSignal(false);
   const [renameValue, setRenameValue] = createSignal("");
   const [controls, setControls] = createSignal<BoardHeaderControls | null>(null);
+  // Not a signal: read only when the header acts. Unregistering clears only
+  // its own entry, so the next page's (mounted before this one's cleanup) stays.
+  let actions: HeaderActions | null = null;
+  const registerActions = (a: HeaderActions) => {
+    actions = a;
+    return () => {
+      if (actions === a) actions = null;
+    };
+  };
 
   return (
     <BoardHeaderContext.Provider
@@ -41,6 +61,9 @@ export function BoardHeaderProvider(props: ParentProps) {
         setRenameValue,
         controls,
         setControls,
+        registerActions,
+        toggleHelp: () => actions?.toggleHelp(),
+        commitRename: () => actions?.commitRename?.(),
       }}
     >
       {props.children}

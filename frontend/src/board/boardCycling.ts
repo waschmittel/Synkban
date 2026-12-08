@@ -10,7 +10,7 @@ export const ringIndex = (from: number, steps: number, length: number) =>
 /// All active boards in Home-screen order (position ASC) — drives the bottom
 /// dock and `,`/`.` board cycling (wraps).
 export function createBoardCycling(currentId: () => string, open: (boardId: string) => void) {
-  const [boards, { refetch }] = createResource<Board[]>(keepOnNetworkError(() => api.listBoards()));
+  const [boards, { refetch, mutate }] = createResource<Board[]>(keepOnNetworkError(() => api.listBoards()));
   const list = () => (boards.error ? [] : boards() ?? []);
 
   // Steps requested before the list is (re)loaded run once it is: a quick '.'
@@ -31,5 +31,10 @@ export function createBoardCycling(currentId: () => string, open: (boardId: stri
     if (idx >= 0) open(all[ringIndex(idx, steps, all.length)].id);
   });
 
-  return { all: boards, refetch, list, cycle };
+  /// A board as a write returned it (renamed, recoloured): the dock shows it.
+  const update = (board: Board) => {
+    if (!boards.error && boards()) mutate((all) => all?.map((b) => (b.id === board.id ? { ...b, ...board } : b)));
+  };
+
+  return { all: boards, refetch, list, cycle, update };
 }

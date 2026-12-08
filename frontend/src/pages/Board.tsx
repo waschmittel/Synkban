@@ -1,10 +1,10 @@
-import { createResource, createSignal, createEffect, For, Show, onMount, onCleanup } from "solid-js";
+import { createSignal, createEffect, For, Show, onMount, onCleanup } from "solid-js";
 import { useParams, useNavigate } from "@solidjs/router";
 import { api, clearActionError, reportActionError } from "../shared/api";
-import type { BoardDetail, Card as CardType, ChecklistItem } from "../shared/types";
+import type { Card as CardType, ChecklistItem } from "../shared/types";
 import List from "../components/List";
 import AddForm from "../components/AddForm";
-import CardDetail from "../components/CardDetail";
+import CardDetail, { type CardDetailControl } from "../components/CardDetail";
 import NotesView from "../components/NotesView";
 import type { SideKey } from "../components/Card";
 import ShortcutHelp, { helpContextOf, type HelpContext } from "../components/ShortcutHelp";
@@ -36,14 +36,13 @@ import {
 } from "../board/boardView";
 import { startChangePoller } from "../shared/changePoller";
 import { DEFAULT_BOARD_COLOR } from "../shared/colorContrast";
-import { keepOnNetworkError } from "../shared/networkTolerant";
 import { createBoardCycling } from "../board/boardCycling";
 import { createBoardFilter } from "../board/boardFilter";
 import { createCardArchive } from "../board/cardArchive";
 import { createNotesSelection } from "../board/notesSelection";
 import { createCrashDraft } from "../board/crashDraft";
 import { createLabelActions } from "../board/labelActions";
-import { boardWrites } from "../board/boardWrites";
+import { BoardStoreProvider, createBoardStore, reported } from "../board/boardStore";
 import { registerBoardShortcuts } from "../board/boardShortcuts";
 import { listDrop, onListDragOver } from "../board/listDrag";
 import { neighborCardId } from "../board/neighborCard";
@@ -66,17 +65,17 @@ export default function BoardPage() {
   const drawer = useLabelDrawer();
   let pageEl!: HTMLDivElement;
 
-  const [board, { refetch }] = createResource<BoardDetail, string>(
-    () => params.id,
-    keepOnNetworkError((id) => api.getBoard(id), (b, id) => b.id === id),
-  );
+  // The board lives in a store: writes apply their responses in place, polls
+  // reconcile (ADR-0039).
+  const store = createBoardStore(() => params.id);
+  const { board, reload } = store;
   const allLists = () => (board.error ? [] : board()?.lists ?? []);
-  const { write, reload } = boardWrites(refetch);
-  const focus = createFocusRestoration(board);
+  const focus = createFocusRestoration();
   const confirm = createConfirm();
   const boards = createBoardCycling(() => params.id, (id) => navigate(`/board/${id}`));
 
   const [selectedCard, setSelectedCard] = createSignal<CardType | null>(null);
+  let cardModal: CardDetailControl | undefined;
   const [warnings, setWarnings] = createSignal<string[]>([]);
   const refreshWarnings = () =>
     api.getWarnings().then((r) => setWarnings(r.warnings)).catch(() => {});
@@ -93,7 +92,8 @@ export default function BoardPage() {
   const archive = createCardArchive({
     boardId: () => params.id,
     lists: () => board()?.lists ?? [],
-    onRestored: () => refetch(),
+    // The panel's card goes back in place or into the first list: reload.
+    onRestored: () => void reload(),
   });
   const notes = createNotesSelection({
     boardId: () => params.id,
@@ -104,17 +104,15 @@ export default function BoardPage() {
     page: () => pageEl,
   });
   const labels = createLabelActions({
-    boardId: () => params.id,
+    store,
     labels: () => board()?.labels ?? [],
     lists: allLists,
-    refetch,
     confirm,
   });
 
   const retryBoard = () => {
     clearActionError();
-    focus.capturePending();
-    refetch();
+    void focus.keep(reload);
     boards.refetch();
     refreshWarnings();
   };
@@ -146,7 +144,8 @@ export default function BoardPage() {
     const id = shownId();
     if (!id || id !== params.id) return;
     if (id === restoredFor) {
-      // Refetch (card dialog closed, poll): new list nodes start scrolled to top.
+      // Back from the load-error screen: the lists are new nodes, scrolled to
+      // the top. (Store updates keep the lists' nodes and don't run this.)
       restoreBoardScroll(pageEl, id);
       return;
     }
@@ -220,8 +219,9 @@ export default function BoardPage() {
     const stopPoller = startChangePoller({
       select: (r) => r.boards?.[params.id] ?? r.mtime,
       onChange: () => {
-        focus.capturePending();
-        refetch();
+        // Reconciled: only rows that changed re-render; a focused card moved
+        // by someone else gets its focus back.
+        void focus.keep(reload);
         if (boards.all.error || !boards.all()) boards.refetch();
         refreshWarnings();
       },
@@ -233,7 +233,7 @@ export default function BoardPage() {
       archive,
       help: { isOpen: showHelp, close: () => setShowHelp(false), toggle: toggleHelp },
       colorPicker: { isOpen: showColorPicker, close: () => setShowColorPicker(false) },
-      cardOpen: () => !!selectedCard(),
+      card: { isOpen: () => !!selectedCard(), requestClose: () => cardModal?.requestClose() },
       renamingListId,
       setRenamingListId,
       header,
@@ -246,8 +246,7 @@ export default function BoardPage() {
       goHome: () => navigate("/"),
     });
 
-    const handleToggleShortcuts = () => toggleHelp();
-    const handleCommitRename = () => commitRename();
+    const unregisterHeader = header.registerActions({ toggleHelp, commitRename });
     const handleDocClick = (e: MouseEvent) => {
       if (showColorPicker() && !(e.target as HTMLElement | null)?.closest(".board-color-area")) {
         setShowColorPicker(false);
@@ -257,8 +256,6 @@ export default function BoardPage() {
       if (!isHorizontalNavigation()) resetPreferredRow();
     };
 
-    document.addEventListener("toggle-shortcuts", handleToggleShortcuts as EventListener);
-    document.addEventListener("commit-board-rename", handleCommitRename as EventListener);
     document.addEventListener("click", handleDocClick);
     document.addEventListener("focusin", handleFocusIn);
 
@@ -271,8 +268,7 @@ export default function BoardPage() {
       stopPoller();
       stopTracking();
       disposeShortcuts();
-      document.removeEventListener("toggle-shortcuts", handleToggleShortcuts as EventListener);
-      document.removeEventListener("commit-board-rename", handleCommitRename as EventListener);
+      unregisterHeader();
       document.removeEventListener("click", handleDocClick);
       document.removeEventListener("focusin", handleFocusIn);
       resetPreferredRow();
@@ -287,9 +283,7 @@ export default function BoardPage() {
     header.setRenaming(false);
     if (name && b && name !== b.title) {
       try {
-        await api.updateBoard(b.id, { title: name });
-        refetch();
-        boards.refetch();
+        boards.update(await store.updateBoard({ title: name }));
       } catch (err) {
         reportActionError(err, "Could not rename board");
       }
@@ -300,9 +294,7 @@ export default function BoardPage() {
     const b = board();
     if (!b) return;
     try {
-      await api.updateBoard(b.id, { color });
-      refetch();
-      boards.refetch();
+      boards.update(await store.updateBoard({ color }));
       setShowColorPicker(false);
     } catch (err) {
       paintBoardColor(b.color ?? DEFAULT_BOARD_COLOR);
@@ -312,8 +304,7 @@ export default function BoardPage() {
 
   const addList = async (title: string) => {
     try {
-      const list = await api.createList(params.id, title);
-      await reload();
+      const list = await store.createList(title);
       if (notes.active()) notes.selectList(list.id);
     } catch (err) {
       reportActionError(err, "Could not add list");
@@ -322,25 +313,19 @@ export default function BoardPage() {
   };
 
   /// `refocus` (Notes, Enter in the tab): the keyboard goes back to the selected
-  /// card, and stays there across the refetch.
+  /// card (the rename updates the tab in place, the card's node stays).
   const renameList = async (listId: string, title: string, refocus = false) => {
     setRenamingListId(null);
     if (refocus) requestAnimationFrame(() => notes.focusMaster(notes.cardId()));
     const list = board()?.lists.find((l) => l.id === listId);
     const trimmed = title.trim();
     if (!list || !trimmed || trimmed === list.title) return;
-    try {
-      await api.updateList(listId, { title: trimmed });
-      const cardId = notes.cardId();
-      if (refocus && cardId && document.activeElement?.closest(".notes-master")) focus.preserve(cardId);
-      refetch();
-    } catch (err) {
-      reportActionError(err, "Could not rename list");
-    }
+    await reported(() => store.updateList(listId, { title: trimmed }), "Could not rename list");
   };
 
+  /// `<For>` moves the list's node, which drops the focus of a card in it.
   const moveList = (listId: string, position: number) =>
-    write(() => api.updateList(listId, { position }), "Could not move list");
+    focus.keep(() => reported(() => store.updateList(listId, { position }), "Could not move list"));
 
   // From the data, not the DOM: in Notes mode only one list is rendered.
   const moveListByKey = (listId: string, direction: "left" | "right") => {
@@ -362,8 +347,7 @@ export default function BoardPage() {
   /// Board view: a list as a narrow strip. Focus stays on the toggled list.
   const toggleCollapse = async (listId: string, collapsed: boolean) => {
     try {
-      await api.updateList(listId, { collapsed });
-      await reload();
+      await store.updateList(listId, { collapsed });
       requestAnimationFrame(() => {
         const list = document.querySelector(`.lists-container .list[data-list-id="${listId}"]`);
         list?.querySelector<HTMLElement>(collapsed ? ".list-expand" : ".list-title")?.focus();
@@ -383,7 +367,7 @@ export default function BoardPage() {
       });
       if (!ok) return;
     }
-    await write(() => api.deleteList(listId), "Could not delete list");
+    await reported(() => store.deleteList(listId), "Could not delete list");
   };
 
   /// Quick-add (`#label`, `due:`): unknown labels are created first (the
@@ -391,17 +375,12 @@ export default function BoardPage() {
   const addCard = async (listId: string, text: string) => {
     const q = parseQuickAdd(text, board()?.labels ?? []);
     try {
-      const created = await Promise.all(q.newLabels.map((n) => api.createLabel(params.id, n)));
+      const created = await Promise.all(q.newLabels.map((n) => store.createLabel(n)));
       const label_ids = [...new Set([...q.labels, ...created].map((l) => l.id))];
-      const card = await api.createCard(listId, q.title || text, { label_ids, due_date: q.due });
-      if (!notes.active()) {
-        focus.preserve(card.id);
-        refetch();
-        return;
-      }
+      const card = await store.createCard(listId, q.title || text, { label_ids, due_date: q.due });
       // Notes: straight on to the new card's description.
-      await reload();
-      notes.selectCard(card, true);
+      if (notes.active()) notes.selectCard(card, true);
+      else focus.restore(card.id);
     } catch (err) {
       reportActionError(err, "Could not add card");
       throw err;
@@ -409,12 +388,14 @@ export default function BoardPage() {
   };
 
   const dropCard = (cardId: string, listId: string, position: number) =>
-    write(() => api.updateCard(cardId, { list_id: listId, position }), "Could not move card");
+    reported(() => store.updateCard(cardId, { list_id: listId, position }), "Could not move card");
 
-  const moveCard = (cardId: string, listId: string, position: number) => {
-    focus.preserve(cardId);
-    return dropCard(cardId, listId, position);
-  };
+  /// By key: the moved card's node is moved or re-created, the focus follows it.
+  const moveCard = (cardId: string, listId: string, position: number) =>
+    reported(async () => {
+      await store.updateCard(cardId, { list_id: listId, position });
+      focus.restore(cardId);
+    }, "Could not move card");
 
   /// A card dropped on a list tab goes to the bottom of that list.
   const dropOnList = (cardId: string, listId: string) => {
@@ -440,10 +421,10 @@ export default function BoardPage() {
     if (!(await confirm.ask({ message: "Archive this card?", confirmLabel: "Archive" }))) return;
     const el = document.querySelector(`[data-card-id="${cardId}"]`);
     const neighborId = el ? neighborCardId(el) : null;
-    await write(async () => {
-      await api.archiveCard(cardId);
+    await reported(async () => {
+      await store.archiveCard(cardId);
       focus.setLastFocused(neighborId);
-      if (neighborId) focus.preserve(neighborId);
+      if (neighborId) focus.restore(neighborId);
     }, "Could not archive card");
   };
 
@@ -454,28 +435,22 @@ export default function BoardPage() {
 
   /// Notes pane: Save writes and stays (ADR-0022).
   const saveCard: SaveCard = async (id, title, description, labelIds, dueDate, checklist) => {
-    await api.updateCard(id, { title, description, label_ids: labelIds, due_date: dueDate, checklist });
-    await reload();
+    await store.updateCard(id, { title, description, label_ids: labelIds, due_date: dueDate, checklist });
   };
 
-  // Invariant for both close paths: the modal only unmounts after refetch()
-  // resolves, so board() already reflects the modal's writes. Closing first
-  // would let an immediate re-open snapshot a stale card (empty description,
-  // missing checklist items) from the still-refetching resource.
+  // Invariant: the modal unmounts only once the board holds its writes (the
+  // save's response; attachments are applied as they happen), so an immediate
+  // re-open never snapshots a stale card (ADR-0007).
   const saveAndCloseCard: SaveCard = async (id, ...content) => {
     await saveCard(id, ...content);
     setSelectedCard(null);
-    focus.preserve(id);
+    focus.restore(id);
   };
 
-  const closeCard = async () => {
+  const closeCard = () => {
     const cardId = focus.lastFocused();
-    // Attachment edits save immediately inside the modal; refetch so card
-    // badges (and an immediate re-open) reflect them without waiting for the
-    // next poll. (Checklist edits persist via Save, not on close.)
-    await reload();
     setSelectedCard(null);
-    if (cardId) focus.preserve(cardId);
+    if (cardId) focus.restore(cardId);
   };
 
   /// A click on the bare board gives the keyboard back to the last card.
@@ -489,6 +464,7 @@ export default function BoardPage() {
   };
 
   return (
+    <BoardStoreProvider value={store}>
     <div ref={pageEl} class="board-page" tabindex="-1" onClick={onBackgroundClick}>
       <NetworkBanner onRetry={retryBoard} suppressWhen={!!board.error} />
       <WarningBanner warnings={warnings()} />
@@ -554,7 +530,6 @@ export default function BoardPage() {
                           onSave={saveCard}
                           onClose={() => notes.focusMaster(notes.cardId())}
                           onRestore={notes.restorePaneCard}
-                          onAttachmentsChanged={() => refetch()}
                           onToggleHelp={() => toggleHelp()}
                           control={notes.setPane}
                         />
@@ -622,6 +597,7 @@ export default function BoardPage() {
             onSave={saveAndCloseCard}
             onClose={closeCard}
             onToggleHelp={() => toggleHelp()}
+            control={(c) => (cardModal = c)}
           />
         )}
       </Show>
@@ -656,5 +632,6 @@ export default function BoardPage() {
         <BoardDock boards={boards.list()} activeId={params.id} onOpen={(id) => navigate(`/board/${id}`)} />
       </Show>
     </div>
+    </BoardStoreProvider>
   );
 }

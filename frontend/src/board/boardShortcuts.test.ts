@@ -17,7 +17,7 @@ function setup(open: Partial<Record<"help" | "archive" | "picker" | "card" | "he
     archive: { isOpen: () => !!open.archive, close: vi.fn(), toggle: vi.fn() } as unknown as CardArchive,
     help: { isOpen: () => !!open.help, close: vi.fn(), toggle: vi.fn() },
     colorPicker: { isOpen: () => !!open.picker, close: vi.fn() },
-    cardOpen: () => !!open.card,
+    card: { isOpen: () => !!open.card, requestClose: vi.fn() },
     renamingListId: () => null,
     setRenamingListId: vi.fn(),
     header: { renaming: () => !!open.header, setRenaming: vi.fn() },
@@ -60,12 +60,10 @@ describe("registerBoardShortcuts", () => {
   });
 
   it("Esc asks an open card to close itself (its unsaved guard runs)", () => {
-    setup({ card: true, header: true });
-    const close = vi.fn();
-    document.addEventListener("request-card-close", close);
+    const t = setup({ card: true, header: true });
     press("Escape");
-    document.removeEventListener("request-card-close", close);
-    expect(close).toHaveBeenCalledOnce();
+    expect(t.card.requestClose).toHaveBeenCalledOnce();
+    expect(t.header.setRenaming).not.toHaveBeenCalled();
   });
 
   it("Esc in Notes returns to the master; else it closes the label drawer", () => {

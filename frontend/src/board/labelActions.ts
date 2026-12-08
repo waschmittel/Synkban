@@ -1,8 +1,8 @@
-import { api, reportActionError } from "../shared/api";
+import { reportActionError } from "../shared/api";
 import type { ConfirmHelper } from "../shared/confirm";
 import { findLabel } from "./quickAdd";
 import type { Label, ListWithCards } from "../shared/types";
-import { boardWrites } from "./boardWrites";
+import { reported, type BoardStore } from "./boardStore";
 
 /// Cards (of `lists`) carrying label `labelId`.
 export const countLabelled = (lists: ListWithCards[], labelId: string) =>
@@ -17,19 +17,14 @@ export function mergeLabelsMessage(from: Label, into: Label, name: string, cardC
 
 /// The label drawer's writes.
 export function createLabelActions(o: {
-  boardId: () => string;
+  store: Pick<BoardStore, "createLabel" | "updateLabel" | "deleteLabel" | "reorderLabels">;
   labels: () => Label[];
   lists: () => ListWithCards[];
-  refetch: () => unknown;
   confirm: ConfirmHelper;
 }) {
-  const { write } = boardWrites(o.refetch);
-
   const create = async (name: string) => {
     try {
-      const label = await api.createLabel(o.boardId(), name);
-      o.refetch();
-      return label;
+      return await o.store.createLabel(name);
     } catch (err) {
       reportActionError(err, "Could not create label");
       throw err;
@@ -38,8 +33,7 @@ export function createLabelActions(o: {
 
   const reorder = async (ids: string[]) => {
     try {
-      await api.reorderLabels(o.boardId(), ids);
-      await o.refetch();
+      await o.store.reorderLabels(ids);
     } catch (err) {
       reportActionError(err, "Could not reorder labels");
       throw err;
@@ -61,7 +55,7 @@ export function createLabelActions(o: {
       if (!ok) return;
     }
     // The server merges only with the flag (409 for a clash we didn't see).
-    await write(() => api.updateLabel(labelId, { name, merge: !!(from && into) }), "Rename failed");
+    await reported(() => o.store.updateLabel(labelId, { name, merge: !!(from && into) }), "Rename failed");
   };
 
   return {
@@ -69,7 +63,7 @@ export function createLabelActions(o: {
     reorder,
     rename,
     changeColor: (labelId: string, color: string) =>
-      write(() => api.updateLabel(labelId, { color }), "Color change failed"),
-    remove: (labelId: string) => write(() => api.deleteLabel(labelId), "Could not delete label"),
+      reported(() => o.store.updateLabel(labelId, { color }), "Color change failed"),
+    remove: (labelId: string) => reported(() => o.store.deleteLabel(labelId), "Could not delete label"),
   };
 }

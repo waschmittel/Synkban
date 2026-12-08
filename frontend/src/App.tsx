@@ -47,10 +47,10 @@ function AppHeader(props: { onOpenSettings: () => void }) {
               value={header.renameValue()}
               onInput={(e) => header.setRenameValue(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") { e.preventDefault(); document.dispatchEvent(new CustomEvent("commit-board-rename")); }
+                if (e.key === "Enter") { e.preventDefault(); header.commitRename(); }
                 if (e.key === "Escape") { e.preventDefault(); header.setRenaming(false); }
               }}
-              onBlur={() => document.dispatchEvent(new CustomEvent("commit-board-rename"))}
+              onBlur={() => header.commitRename()}
             />
           </Show>
         </div>
@@ -82,9 +82,7 @@ function AppHeader(props: { onOpenSettings: () => void }) {
         </Show>
         <button
           class="header-btn header-btn--icon btn-header-shortcuts"
-          onClick={() =>
-            document.dispatchEvent(new CustomEvent("toggle-shortcuts"))
-          }
+          onClick={() => header.toggleHelp()}
           title={tip("Keyboard shortcuts", "?")}
         >
           <kbd>?</kbd>

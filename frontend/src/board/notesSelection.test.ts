@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createRoot, createResource } from "solid-js";
+import { createRoot } from "solid-js";
+import { createStoreResource } from "../shared/storeResource";
 
 vi.mock("@solidjs/router", () => ({ useBeforeLeave: vi.fn() }));
 
@@ -17,9 +18,13 @@ const tick = () => new Promise((r) => setTimeout(r));
 
 async function setup(initial: ListWithCards[]) {
   let lists = initial;
-  const focus = { setLastFocused: vi.fn(), preserve: vi.fn() } as unknown as FocusRestoration;
+  const focus = { setLastFocused: vi.fn(), restore: vi.fn() } as unknown as FocusRestoration;
   const { notes, refetch, dispose } = createRoot((dispose) => {
-    const [board, { refetch }] = createResource(() => Promise.resolve({ id: "b", lists } as BoardDetail));
+    // The board store (ADR-0039): reloads update the lists in place.
+    const { resource: board, refetch } = createStoreResource(
+      () => "b",
+      async () => structuredClone({ id: "b", lists } as BoardDetail),
+    );
     const all = () => (board.error ? [] : board()?.lists ?? []);
     const notes = createNotesSelection({
       boardId: () => "b",
@@ -128,7 +133,7 @@ describe("createNotesSelection", () => {
     expect(update).toHaveBeenLastCalledWith("b", { mode: "notes" });
     await notes.switchMode("kanban");
     expect(notes.active()).toBe(false);
-    expect(focus.preserve).toHaveBeenCalledWith("a");
+    expect(focus.restore).toHaveBeenCalledWith("a");
     dispose();
   });
 

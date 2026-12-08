@@ -10,7 +10,7 @@ Cycling boards (dock, `,` / `.`) otherwise dropped you at the top-left with noth
 
 - **`sessionStorage`**, key `synkban.boardViews`: orientation, not data, so it doesn't outlive the tab and isn't shared between tabs. Writes are debounced (scroll is frequent) and flushed on `pagehide`/hidden. Stored JSON is validated on load; corrupt, foreign or blocked storage degrades to empty/in-memory.
 - **Tracked continuously** (`focusin` + capture-phase `scroll` on `.board-page`), not on leave: the dock button, not the card, holds focus when the switch happens. Events are attributed to the board whose DOM is *rendered* (`board()?.id`), since the resource keeps the old board on screen until the new one loads.
-- **Restored once per visit**, when the resource has resolved for `params.id`; polling refetches don't re-restore (ADR-0010 covers those). Focus uses `preventScroll`; offsets are applied synchronously and again in a `requestAnimationFrame`.
+- **Restored once per visit**, when the resource has resolved for `params.id`; polls and writes update the board in place and keep the nodes (ADR-0010, ADR-0039). Focus uses `preventScroll`; offsets are applied synchronously and again in a `requestAnimationFrame`.
 - Deleted cards/lists are skipped; restore never steals focus from a text field.
 - **Filter is per board** (it used to leak from one board to the next). Remembered label ids that no longer exist are dropped; the restored bar doesn't autofocus, so the active card keeps focus.
 - **Resilient:** views of deleted/archived boards are forgotten (`forgetBoardViews`), stale cards/lists/labels are ignored, and an unvisited board starts clean.
