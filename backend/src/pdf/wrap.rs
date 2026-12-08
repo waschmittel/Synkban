@@ -2,7 +2,7 @@
 
 use super::fonts::{Face, Fonts};
 use super::style::{Rgb, LINK, SUP_SCALE};
-use super::text::{Marks, Span};
+use super::text::{Decoration, Span};
 
 /// One styled run on a laid-out line. `lead` is the gap before it (a space
 /// when it follows another run on the same line).
@@ -12,7 +12,7 @@ pub(super) struct Seg {
     pub face: Face,
     pub w: f32,
     pub lead: f32,
-    pub marks: Marks,
+    pub marks: Decoration,
     pub color: Rgb,
 }
 
@@ -23,7 +23,7 @@ impl Seg {
             face,
             w,
             lead: 0.0,
-            marks: Marks::default(),
+            marks: Decoration::default(),
             color,
         }
     }
@@ -40,7 +40,7 @@ struct Word {
     face: Face,
     /// Style face of the surrounding span; measures the space before the word.
     lead_face: Face,
-    marks: Marks,
+    marks: Decoration,
     space: bool,
 }
 

@@ -1,12 +1,10 @@
 //! ProseMirror block nodes: paragraphs, headings, lists, quotes, and the
 //! page-break planning between them.
 
-use serde_json::Value;
-
 use super::layout::{Align, Layout, Op};
-use super::node::{attr_bool, attr_u64, content, node_type};
 use super::style::*;
-use super::text::{inline, Span};
+use super::text::inline;
+use crate::doc::{Block, Inline};
 
 /// Where blocks go: left edge, width, and body text style.
 #[derive(Clone, Copy)]
@@ -52,13 +50,16 @@ pub(super) fn indent_for(width: f32, indent: f32) -> f32 {
     }
 }
 
-pub(super) fn heading_level(node: &Value) -> Option<u64> {
-    (node_type(node) == Some("heading")).then(|| attr_u64(node, "level").unwrap_or(1))
+pub(super) fn heading_level(block: &Block) -> Option<u64> {
+    match block {
+        Block::Heading { level, .. } => Some(*level),
+        _ => None,
+    }
 }
 
 /// End of the section starting at `nodes[i]`: a heading's section runs to the
 /// next heading of the same or a higher level, other content to the next heading.
-pub(super) fn section_end(nodes: &[Value], i: usize) -> usize {
+pub(super) fn section_end(nodes: &[Block], i: usize) -> usize {
     let level = heading_level(&nodes[i]);
     (i + 1..nodes.len())
         .find(|&j| heading_level(&nodes[j]).is_some_and(|l| level.is_none_or(|k| l <= k)))
@@ -74,7 +75,7 @@ fn heading_size(level: u64) -> f32 {
 }
 
 impl Layout {
-    pub fn blocks(&mut self, nodes: &[Value], f: Frame) {
+    pub fn blocks(&mut self, nodes: &[Block], f: Frame) {
         self.blocks_inner(nodes, f, false);
     }
 
@@ -84,7 +85,7 @@ impl Layout {
     /// treatment. Every other block (paragraph, list, quote, code, table) is
     /// kept whole up to half a page. With `title_above` the first heading's
     /// section is already positioned by the caller.
-    pub fn blocks_inner(&mut self, nodes: &[Value], f: Frame, title_above: bool) {
+    pub fn blocks_inner(&mut self, nodes: &[Block], f: Frame, title_above: bool) {
         let mut i = 0;
         while i < nodes.len() {
             if heading_level(&nodes[i]).is_some() {
@@ -104,28 +105,31 @@ impl Layout {
         }
     }
 
-    fn block(&mut self, node: &Value, f: Frame) {
-        let kids = content(node);
-        match node_type(node).unwrap_or("") {
-            "paragraph" => self.paragraph(kids, f),
-            "heading" => self.heading(node, kids, f),
-            "code_block" => self.code_block(kids, f),
-            "lua_block" => self.lua_block(node, kids, f),
-            "bullet_list" => self.list(node, kids, false, f),
-            "ordered_list" => self.list(node, kids, true, f),
-            "blockquote" => self.blockquote(kids, f),
-            "alert" => self.alert(node, kids, f),
-            // Its notes are drawn at the bottom of the pages referencing them.
-            "footnote_list" => {}
-            "table" => self.table(kids, f, attr_bool(node, "matrix").unwrap_or(false)),
-            _ => self.unknown_block(node, kids, f),
+    fn block(&mut self, block: &Block, f: Frame) {
+        match block {
+            Block::Paragraph(kids) => self.paragraph(kids, f),
+            Block::Heading { level, content } => self.heading(*level, content, f),
+            Block::CodeBlock(code) => self.code_block(code, f),
+            Block::Lua(lua) => self.lua_block(lua, f),
+            Block::BulletList(items) => self.list(items, None, f),
+            Block::OrderedList { start, items } => self.list(items, Some(*start), f),
+            Block::Blockquote(kids) => self.blockquote(kids, f),
+            Block::Alert { kind, content } => self.alert(*kind, content, f),
+            Block::Table(t) => self.table(t, f),
+            Block::FootnoteList => {}
+            Block::Unknown(kids) => self.blocks(kids, f),
+            Block::Loose(node) => {
+                let mut spans = Vec::new();
+                inline(node.as_slice(), &mut spans, false, &self.fn_map);
+                self.flow(&spans, f.x, f.w, f.style(), Align::Left, true);
+            }
         }
     }
 
     /// Images split the paragraph: text before, the image on its own
     /// line(s), text after.
-    fn paragraph(&mut self, kids: &[Value], f: Frame) {
-        let mut parts: Vec<(&[Value], Option<usize>)> = Vec::new();
+    fn paragraph(&mut self, kids: &[Inline], f: Frame) {
+        let mut parts: Vec<(&[Inline], Option<usize>)> = Vec::new();
         let mut start = 0;
         for (i, n) in kids.iter().enumerate() {
             if let Some(idx) = self.inline_image(n) {
@@ -145,7 +149,7 @@ impl Layout {
 
     /// A run of inline nodes as wrapped text; a blank one is a gap, unless it
     /// only sits next to an image (`skip_blank`).
-    fn paragraph_text(&mut self, nodes: &[Value], f: Frame, skip_blank: bool) {
+    fn paragraph_text(&mut self, nodes: &[Inline], f: Frame, skip_blank: bool) {
         let mut spans = Vec::new();
         inline(nodes, &mut spans, false, &self.fn_map);
         if spans.iter().all(|s| s.text.trim().is_empty()) {
@@ -158,8 +162,8 @@ impl Layout {
         }
     }
 
-    fn heading(&mut self, node: &Value, kids: &[Value], f: Frame) {
-        let size = heading_size(attr_u64(node, "level").unwrap_or(1));
+    fn heading(&mut self, level: u64, kids: &[Inline], f: Frame) {
+        let size = heading_size(level);
         let mut spans = Vec::new();
         inline(kids, &mut spans, true, &self.fn_map);
         // With its gaps, and at least two lines of what follows.
@@ -176,23 +180,22 @@ impl Layout {
         self.gap(5.0);
     }
 
-    fn list(&mut self, node: &Value, items: &[Value], ordered: bool, f: Frame) {
-        let start = attr_u64(node, "order").unwrap_or(1);
+    /// `start`: the first number of an ordered list.
+    fn list(&mut self, items: &[Vec<Block>], start: Option<u64>, f: Frame) {
         let inner = f.indented(indent_for(f.w, 20.0));
         for (i, item) in items.iter().enumerate() {
-            let marker = if ordered {
-                format!("{}.", start + i as u64)
-            } else {
-                BULLET.to_string()
+            let marker = match start {
+                Some(start) => format!("{}.", start + i as u64),
+                None => BULLET.to_string(),
             };
             self.marker = Some((marker, f.x + 2.0));
-            self.blocks(content(item), inner);
+            self.blocks(item, inner);
             self.marker = None;
         }
         self.gap(2.0);
     }
 
-    fn blockquote(&mut self, kids: &[Value], f: Frame) {
+    fn blockquote(&mut self, kids: &[Block], f: Frame) {
         let start = self.here();
         let inner = Frame {
             color: MUTED,
@@ -207,17 +210,6 @@ impl Layout {
                 h: y1 - y0 - 3.0,
                 color: RULE,
             });
-        }
-    }
-
-    /// Unknown nodes: their children as blocks, or else their text.
-    fn unknown_block(&mut self, node: &Value, kids: &[Value], f: Frame) {
-        if !kids.is_empty() {
-            self.blocks(kids, f);
-        } else if node.get("text").is_some() {
-            let mut spans: Vec<Span> = Vec::new();
-            inline(std::slice::from_ref(node), &mut spans, false, &self.fn_map);
-            self.flow(&spans, f.x, f.w, f.style(), Align::Left, true);
         }
     }
 

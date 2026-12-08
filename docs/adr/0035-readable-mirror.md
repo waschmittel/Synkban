@@ -13,7 +13,7 @@ Synkban's `Data Directory` uses ProseMirror JSON strings inside card JSON files 
   - `index.html` (master-detail explorer in true `position` order, with live filter and `#<board-id>/<card-id>` hash deep-linking)
   - `style.css` (central stylesheet shared by `index.html` and every `card.html`, supporting light/dark/print and semantic highlights/alerts/tables)
   - `.synkban-mirror.json` (manifest tracking owned paths and per-card/index 128-bit input fingerprints)
-  - `boards/<board-id>/cards/<card-id>/card.html` (`../../../../style.css`, pure semantic HTML of the saved card) + `attachments/`
+  - `boards/<board-id>/cards/<card-id>/card.html` (`../../../../style.css`, pure semantic HTML of the saved card, its description read through the typed model in `doc/`, ADR-0036) + `attachments/`
 - **Both `file://` and `http(s)://`:** `index.html` drives an `<iframe name="detail">` via relative links (`boards/<bid>/cards/<cid>/card.html`, never leading `/` or `fetch()`) and never reads `iframe.contentDocument`, so local double-click browsing works alongside static HTTP hosting (with `X-Frame-Options: SAMEORIGIN`). External card links open with `target="_blank" rel="noopener noreferrer"`.
 - **Hybrid attachment naming:** Sorted deterministically by `(created_at, id)`, attachments with simple unique ASCII names (`[A-Za-z0-9._-]`, 1–64 chars, alphanumeric ends, no `..`, not a Windows reserved stem `CON`/`PRN`/`AUX`/`NUL`/`COM1-9`/`LPT1-9`, no case-insensitive collision on that card) keep their filename verbatim; all others fall back to `<att-id><ext>` preserving compound extensions (`.tar.gz`, `.sql.zst`, `.d.ts`, `.drawio.svg`, etc.) or MIME-inferred extensions so `file://` browsers open them properly.
 - **Safety invariants:**

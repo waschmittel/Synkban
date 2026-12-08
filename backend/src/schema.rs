@@ -1141,4 +1141,36 @@ mod tests {
             "content": [{ "type": "alert", "attrs": { "kind": "note" }, "content": [] }]
         }));
     }
+
+    /// The lenient read model (`doc`) encodes the same allow-lists.
+    #[test]
+    fn read_model_matches_schema_allow_lists() {
+        use crate::doc::{is_safe_href, AlertKind, CellAlign, HighlightColor, SAFE_LINK_PREFIXES};
+        let raw: RawSchema = serde_json::from_str(SCHEMA_JSON).unwrap();
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            raw.allowed_highlight_colors,
+            names(&HighlightColor::ALL.map(HighlightColor::name))
+        );
+        assert_eq!(
+            raw.allowed_alert_kinds,
+            names(&AlertKind::ALL.map(AlertKind::name))
+        );
+        assert_eq!(
+            raw.allowed_alignments,
+            names(&CellAlign::ALL.map(CellAlign::name))
+        );
+        let prefixes: Vec<String> = raw
+            .allowed_link_protocols
+            .iter()
+            .map(|p| match p.as_str() {
+                "http:" | "https:" => format!("{p}//"),
+                _ => p.clone(),
+            })
+            .collect();
+        assert_eq!(prefixes, names(&SAFE_LINK_PREFIXES));
+        for p in &prefixes {
+            assert!(is_safe_href(&format!("{p}x")) && !is_safe_href(p), "{p}");
+        }
+    }
 }

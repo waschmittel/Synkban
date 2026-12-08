@@ -5,12 +5,12 @@ use std::collections::HashMap;
 
 use krilla::image::Image;
 
-use super::alert::AlertKind;
 use super::fonts::{Face, Fonts};
 use super::footnotes::{note_refs, FootnoteDef, NoteItem};
 use super::style::*;
 use super::text::{footnote_label, Span};
 use super::wrap::{line_width, Line, Seg};
+use crate::doc::AlertKind;
 
 pub(super) enum Op {
     Text {

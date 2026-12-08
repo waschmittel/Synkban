@@ -1,4 +1,5 @@
 pub mod config;
+pub mod doc;
 pub mod drafts;
 pub mod errors;
 #[cfg(test)]

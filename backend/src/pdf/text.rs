@@ -2,15 +2,13 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
-
 use super::fonts::Face;
-use super::node::{attr_str, content, node_type};
 use super::style::{highlight_rgb, Rgb};
+use crate::doc::{Inline, Marks};
 
 /// Decoration a span passes on to its laid-out segments.
 #[derive(Clone, Default, PartialEq)]
-pub(super) struct Marks {
+pub(super) struct Decoration {
     pub code: bool,
     pub highlight: Option<Rgb>,
     pub sup: bool,
@@ -19,7 +17,7 @@ pub(super) struct Marks {
     pub link: Option<String>,
 }
 
-impl Marks {
+impl Decoration {
     /// Superscripts and footnote references never share a segment.
     pub fn is_raised(&self) -> bool {
         self.sup || self.fn_num.is_some()
@@ -31,7 +29,7 @@ pub(super) struct Span {
     pub text: String,
     pub bold: bool,
     pub italic: bool,
-    pub marks: Marks,
+    pub marks: Decoration,
 }
 
 impl Span {
@@ -105,80 +103,51 @@ pub(super) fn plain_md(s: &str) -> String {
     spans.into_iter().map(|s| s.text).collect()
 }
 
-/// ProseMirror inline nodes as spans; `fn_map` numbers footnote references.
+/// Inline content as spans; `fn_map` numbers footnote references.
 pub(super) fn inline(
-    nodes: &[Value],
+    nodes: &[Inline],
     out: &mut Vec<Span>,
     bold: bool,
     fn_map: &HashMap<String, usize>,
 ) {
     for n in nodes {
-        match node_type(n) {
-            Some("hard_break") => out.push(Span::plain("\n")),
-            Some("footnote_ref") => out.extend(footnote_ref(n, fn_map)),
+        match n {
+            Inline::HardBreak => out.push(Span::plain("\n")),
+            Inline::FootnoteRef(id) => out.extend(footnote_ref(id.as_deref(), fn_map)),
             // Where a picture can't be embedded (table cells, dangling or
             // undecodable references) its name stands in (ADR-0020).
-            Some("image") => out.push(Span::styled(
-                format!("[image: {}]", attr_str(n, "alt").unwrap_or("")),
+            Inline::Image { alt, .. } => out.push(Span::styled(
+                format!("[image: {}]", alt.as_deref().unwrap_or("")),
                 bold,
                 true,
             )),
-            _ => out.extend(text_span(n, bold)),
+            Inline::Text { text, marks } => out.push(text_span(text, marks, bold)),
         }
     }
 }
 
-/// Inline content of each paragraph of a block (footnote, table cell).
-pub(super) fn paragraphs(block: &Value) -> impl Iterator<Item = &[Value]> {
-    content(block).iter().map(content)
-}
-
 /// References to footnotes that have no definition are dropped.
-fn footnote_ref(node: &Value, fn_map: &HashMap<String, usize>) -> Option<Span> {
-    let num = *fn_map.get(attr_str(node, "id")?)?;
+fn footnote_ref(id: Option<&str>, fn_map: &HashMap<String, usize>) -> Option<Span> {
+    let num = *fn_map.get(id?)?;
     Some(Span {
         text: footnote_label(num),
-        marks: Marks {
+        marks: Decoration {
             sup: true,
             fn_num: Some(num),
-            ..Marks::default()
+            ..Decoration::default()
         },
         ..Span::default()
     })
 }
 
-fn text_span(node: &Value, bold: bool) -> Option<Span> {
-    let mut span = Span::styled(node.get("text").and_then(Value::as_str)?, bold, false);
-    for mark in node
-        .get("marks")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        apply_mark(&mut span, mark);
+fn text_span(text: &str, marks: &Marks, bold: bool) -> Span {
+    Span {
+        marks: Decoration {
+            code: marks.code,
+            highlight: marks.highlight.map(highlight_rgb),
+            link: marks.link.as_ref().map(|l| l.href.clone()),
+            ..Decoration::default()
+        },
+        ..Span::styled(text, bold || marks.bold, marks.italic)
     }
-    Some(span)
-}
-
-fn apply_mark(span: &mut Span, mark: &Value) {
-    match node_type(mark) {
-        Some("strong") => span.bold = true,
-        Some("em") => span.italic = true,
-        Some("code") => span.marks.code = true,
-        Some("highlight") => span.marks.highlight = attr_str(mark, "color").and_then(highlight_rgb),
-        Some("link") => {
-            span.marks.link = attr_str(mark, "href")
-                .filter(|u| is_safe_url(u))
-                .map(str::to_string)
-        }
-        _ => {}
-    }
-}
-
-/// Only links a PDF viewer may open without surprises stay links; the rest
-/// (`javascript:`, `file:`, relative paths…) print as plain text.
-fn is_safe_url(u: &str) -> bool {
-    ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|p| u.len() > p.len() && u[..p.len()].eq_ignore_ascii_case(p))
 }

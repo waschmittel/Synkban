@@ -1,11 +1,10 @@
 //! Pictures: inline description images (ADR-0020) and the attachment gallery.
 
 use krilla::image::Image;
-use serde_json::Value;
 
 use super::layout::{Layout, Op};
-use super::node::{attr_str, node_type};
 use super::style::*;
+use crate::doc::Inline;
 use crate::models::Attachment;
 
 /// Longest side of an embedded picture: ~300 dpi on a full-width line, which
@@ -59,18 +58,16 @@ impl Layout {
     /// Index of the embedded picture for an `image` node whose attachment has
     /// a decodable thumbnail; other nodes (and dangling references) fall back
     /// to their text placeholder.
-    pub fn inline_image(&mut self, node: &Value) -> Option<usize> {
-        if node_type(node) != Some("image") {
+    pub fn inline_image(&mut self, node: &Inline) -> Option<usize> {
+        let Inline::Image { att: Some(att), .. } = node else {
             return None;
-        }
-        let att = attr_str(node, "att")?;
+        };
         if let Some(&idx) = self.thumb_idx.get(att) {
             return Some(idx);
         }
         let img = decode_jpeg(self.thumbs.get(att)?)?;
         self.images.push(img);
-        self.thumb_idx
-            .insert(att.to_string(), self.images.len() - 1);
+        self.thumb_idx.insert(att.clone(), self.images.len() - 1);
         Some(self.images.len() - 1)
     }
 

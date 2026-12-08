@@ -2,45 +2,15 @@
 
 use krilla::geom::PathBuilder;
 use krilla::surface::Surface;
-use serde_json::Value;
 
 use super::blocks::{indent_for, Frame};
 use super::fonts::Face;
 use super::layout::{Layout, Op};
-use super::node::attr_str;
 use super::render::{fill, stroke};
 use super::style::*;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum AlertKind {
-    Note,
-    Tip,
-    Important,
-    Warning,
-    Caution,
-}
+use crate::doc::{AlertKind, Block};
 
 impl AlertKind {
-    fn from_str(s: &str) -> Self {
-        match s {
-            "tip" => Self::Tip,
-            "important" => Self::Important,
-            "warning" => Self::Warning,
-            "caution" => Self::Caution,
-            _ => Self::Note,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Note => "Note",
-            Self::Tip => "Tip",
-            Self::Important => "Important",
-            Self::Warning => "Warning",
-            Self::Caution => "Caution",
-        }
-    }
-
     /// GitHub light theme accent colors (aligned with `../tct`).
     fn color(self) -> Rgb {
         match self {
@@ -66,8 +36,7 @@ const ICON_SIZE: f32 = 10.5;
 const ACCENT_W: f32 = 3.0;
 
 impl Layout {
-    pub fn alert(&mut self, node: &Value, kids: &[Value], f: Frame) {
-        let kind = AlertKind::from_str(attr_str(node, "kind").unwrap_or("note"));
+    pub fn alert(&mut self, kind: AlertKind, kids: &[Block], f: Frame) {
         let pad_left = indent_for(f.w, 13.0);
         let pad_right = 8.0_f32.min((f.w - pad_left) / 4.0).max(0.0);
         // Keep the alert header together with at least the first body line.

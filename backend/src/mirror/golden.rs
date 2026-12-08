@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::export_to_dir;
-use super::html::fnv1a_32_hex;
+use crate::doc::fnv1a_32_hex;
 use crate::golden;
 
 fn write_json(data: &Path, rel: &str, v: &Value) {
@@ -446,6 +446,42 @@ fn footnotes_doc() -> String {
     ])
 }
 
+/// Footnote rules shared with the PDF and the editor (ADR-0036): only the
+/// trailing list defines, the first definition of an id wins, references in
+/// code or a matrix's hidden corner don't count.
+fn footnote_edges_doc() -> String {
+    let def = |id: &str, s: &str| fn_def(id, vec![fn_p(vec![t(s)])]);
+    doc(vec![
+        p(vec![t("Duplicate ids, first wins"), fn_ref("dup")]),
+        p(vec![t("Defined only in an earlier list"), fn_ref("early")]),
+        json!({"type": "footnote_list", "content": [def("early", "Never shown")]}),
+        json!({"type": "code_block", "content": [t("let x = 1;"), fn_ref("code")]}),
+        node(
+            "table",
+            json!({"matrix": true}),
+            vec![
+                tr(vec![
+                    cell(
+                        "table_cell",
+                        json!({}),
+                        vec![p(vec![t("corner"), fn_ref("corner")])],
+                    ),
+                    th("Col"),
+                ]),
+                tr(vec![th("Row"), td("v")]),
+            ],
+        ),
+        p(vec![t("After the matrix"), fn_ref("after")]),
+        json!({"type": "footnote_list", "content": [
+            def("dup", "First definition"),
+            def("dup", "Second definition"),
+            def("code", "In code"),
+            def("corner", "In the corner"),
+            def("after", "After"),
+        ]}),
+    ])
+}
+
 fn lua_doc() -> String {
     let code = "local x = 1\nreturn x + 1";
     let h = fnv1a_32_hex(code);
@@ -756,6 +792,15 @@ fn write_main(data: &Path) {
         data,
         MAIN,
         done,
+        "c-footnote-edges",
+        "Footnote edge cases",
+        &footnote_edges_doc(),
+        json!({"position": 9.0}),
+    );
+    card(
+        data,
+        MAIN,
+        done,
         "c-due-only",
         "Due date and checklist only",
         "",
@@ -884,7 +929,7 @@ fn golden_mirror_corpus() {
     // Incremental re-export rewrites nothing and changes nothing.
     let again = export_to_dir(&data, &mirror).unwrap();
     assert_eq!((again.cards_written, again.attachments_copied), (0, 0));
-    assert_eq!((again.boards, again.cards), (5, 22));
+    assert_eq!((again.boards, again.cards), (5, 23));
     golden::assert_tree(&golden_dir("corpus"), &mirror);
 }
 

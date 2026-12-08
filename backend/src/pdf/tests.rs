@@ -1,6 +1,5 @@
 use super::blocks::indent_for;
 use super::card::layout_card;
-use super::code::fnv1a_32_hex;
 use super::fonts::Face;
 use super::images::{prepare_picture, PICTURE_MAX_PX};
 use super::layout::{Layout, Op};
@@ -8,6 +7,7 @@ use super::render::replay;
 use super::style::*;
 use super::text::{parse_md, plain_md};
 use super::*;
+use crate::doc::{fnv1a_32_hex, HighlightColor};
 use crate::models::ChecklistItem;
 use serde_json::Value;
 
@@ -2381,8 +2381,8 @@ fn highlights_emit_colored_background_rects_in_pdf() {
     let (l, pdf) = build(&e);
     assert_pdfa(&pdf);
     assert_in_bounds(&l, true);
-    let yellow = highlight_rgb("yellow").unwrap();
-    let blue = highlight_rgb("blue").unwrap();
+    let yellow = highlight_rgb(HighlightColor::Yellow);
+    let blue = highlight_rgb(HighlightColor::Blue);
     let has_yellow = l.pages[0]
         .iter()
         .any(|op| matches!(op, Op::Rect { color, .. } if *color == yellow));

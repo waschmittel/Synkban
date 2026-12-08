@@ -4,14 +4,12 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
-
 use super::fonts::Face;
 use super::layout::{highlight_start, Layout, Op};
-use super::node::{attr_str, content, node_type};
 use super::style::*;
-use super::text::{footnote_label, inline, paragraphs, Span};
+use super::text::{footnote_label, inline, Span};
 use super::wrap::{Line, Seg};
+use crate::doc::Doc;
 
 #[derive(Clone)]
 pub(super) struct FootnoteDef {
@@ -37,21 +35,21 @@ pub(super) fn note_refs<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Vec<us
 }
 
 impl Layout {
-    /// Numbers the footnotes `body` references by first reference and
-    /// collects their text from the trailing `footnote_list`.
-    pub fn load_footnotes(&mut self, list: Option<&Value>, body: &[Value]) {
-        let defs = footnote_defs(list);
+    /// Takes over the document's footnote numbering and lays out their text.
+    pub fn load_footnotes(&mut self, doc: &Doc) {
         // Footnotes don't reference footnotes.
         let no_refs = HashMap::new();
-        for (i, id) in referenced(body, &defs).into_iter().enumerate() {
-            let paragraphs = paragraphs(defs[id.as_str()])
+        for (i, note) in doc.footnotes.iter().enumerate() {
+            let paragraphs = note
+                .paragraphs
+                .iter()
                 .map(|p| {
                     let mut spans = Vec::new();
                     inline(p, &mut spans, false, &no_refs);
                     spans
                 })
                 .collect();
-            self.fn_map.insert(id, i + 1);
+            self.fn_map.insert(note.id.clone(), i + 1);
             self.notes.push(FootnoteDef { paragraphs });
         }
         if !self.notes.is_empty() {
@@ -320,43 +318,4 @@ fn note_line(ops: &mut Vec<Op>, line: &[Seg], x: f32, top: f32) {
         }
         cx += seg.w;
     }
-}
-
-/// `footnote_def` nodes of the `footnote_list` by id (first one wins).
-fn footnote_defs(list: Option<&Value>) -> HashMap<&str, &Value> {
-    let mut defs = HashMap::new();
-    for def in list.map_or(&[][..], content) {
-        if node_type(def) == Some("footnote_def") {
-            if let Some(id) = attr_str(def, "id") {
-                defs.entry(id).or_insert(def);
-            }
-        }
-    }
-    defs
-}
-
-/// Ids of defined footnotes in order of first reference in `body`.
-fn referenced(body: &[Value], defs: &HashMap<&str, &Value>) -> Vec<String> {
-    fn walk(node: &Value, defs: &HashMap<&str, &Value>, out: &mut Vec<String>) {
-        match node_type(node) {
-            Some("footnote_list") => return,
-            Some("footnote_ref") => {
-                if let Some(id) = attr_str(node, "id") {
-                    if defs.contains_key(id) && !out.iter().any(|x| x == id) {
-                        out.push(id.to_string());
-                    }
-                }
-                return;
-            }
-            _ => {}
-        }
-        for child in content(node) {
-            walk(child, defs, out);
-        }
-    }
-    let mut out = Vec::new();
-    for node in body {
-        walk(node, defs, &mut out);
-    }
-    out
 }

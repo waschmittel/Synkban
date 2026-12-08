@@ -32,3 +32,4 @@ validity, margins/page bounds, no empty pages and determinism.
 | `19-footnotes` | Numbered footnotes with same-page placement, per-page numbering restart, repeated references across pages, and omitted unreferenced orphans |
 | `20-highlights-and-alerts` | All 8 text highlight colors (including bold and linked highlights) and all 5 alert kinds (Note, Tip, Important, Warning, Caution) with inline code inside alerts |
 | `21-custom-label-colors` | Custom pastel, white, yellow, dark blue, crimson, and black label chips with automatic WCAG contrast ink |
+| `22-footnote-edge-cases` | Footnote rules shared with the mirror and editor (ADR-0036): duplicate ids (first definition wins), a non-trailing list (ignored), references in code or a matrix's hidden corner (not numbered) |

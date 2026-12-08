@@ -504,6 +504,46 @@ fn corner_cases() -> Vec<(&'static str, CardExport)> {
             ];
             e
         }),
+        // Shared footnote rules (ADR-0036): only the trailing list defines,
+        // the first definition of an id wins, references in code or a
+        // matrix's hidden corner don't count.
+        ("22-footnote-edge-cases", {
+            let fn_ref = |id: &str| json!({"type": "footnote_ref", "attrs": {"id": id}});
+            let fn_def = |id: &str, text: &str| {
+                json!({
+                    "type": "footnote_def",
+                    "attrs": {"id": id},
+                    "content": [{"type": "footnote_paragraph", "content": [text_node(text)]}]
+                })
+            };
+            let cell = |kind: &str, content: Vec<Value>| {
+                json!({"type": kind, "content": [p(content)]})
+            };
+            with_description(vec![
+                p(vec![text_node("Duplicate ids: the first definition wins"), fn_ref("dup")]),
+                p(vec![text_node("Defined only in an earlier list: no note"), fn_ref("early")]),
+                json!({"type": "footnote_list", "content": [fn_def("early", "Never shown")]}),
+                json!({"type": "code_block", "content": [text_node("let x = 1;"), fn_ref("code")]}),
+                json!({"type": "table", "attrs": {"matrix": true}, "content": [
+                    {"type": "table_row", "content": [
+                        cell("table_cell", vec![text_node("corner"), fn_ref("corner")]),
+                        cell("table_header", vec![text_node("Col")]),
+                    ]},
+                    {"type": "table_row", "content": [
+                        cell("table_header", vec![text_node("Row")]),
+                        cell("table_cell", vec![text_node("v")]),
+                    ]},
+                ]}),
+                p(vec![text_node("After the matrix: the second note"), fn_ref("after")]),
+                json!({"type": "footnote_list", "content": [
+                    fn_def("dup", "First definition"),
+                    fn_def("dup", "Second definition (ignored)"),
+                    fn_def("code", "Referenced only in code (omitted)"),
+                    fn_def("corner", "Referenced only in the hidden corner (omitted)"),
+                    fn_def("after", "After the matrix"),
+                ]}),
+            ])
+        }),
     ];
     // Unless a case sets its own title, the file name is the title.
     cases

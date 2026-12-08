@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "index_hash": "4c5ff3c62b2f6f88aa417e2263cc5806",
+  "index_hash": "34462a3619799c521d945c2e70b1a2c1",
   "cards": {
     "b-main/c-archived-legacy": {
       "board_id": "b-main",
@@ -63,6 +63,13 @@
       "card_id": "c-empty",
       "card_file": "boards/b-main/cards/c-empty/card.html",
       "html_hash": "eb2ba046ecd655807a014c78553ed409",
+      "attachments": {}
+    },
+    "b-main/c-footnote-edges": {
+      "board_id": "b-main",
+      "card_id": "c-footnote-edges",
+      "card_file": "boards/b-main/cards/c-footnote-edges/card.html",
+      "html_hash": "e6c09ede34284f1a739d7142a811052d",
       "attachments": {}
     },
     "b-main/c-footnotes": {

@@ -1,21 +1,19 @@
 //! Code blocks and runnable Lua blocks (ADR-0028) on shaded monospace rows.
 
-use serde_json::Value;
-
 use super::blocks::Frame;
 use super::fonts::Face;
 use super::layout::{lines_to_keep, Align, Layout};
-use super::node::{attr_str, text_of};
 use super::style::*;
 use super::wrap::{Line, Seg};
+use crate::doc::LuaBlock;
 
 /// Left and right padding inside the shaded rows.
 const PAD: f32 = 5.0;
 
 impl Layout {
-    pub fn code_block(&mut self, kids: &[Value], f: Frame) {
+    pub fn code_block(&mut self, code: &str, f: Frame) {
         let rows: Vec<_> = self
-            .code_lines(&text_of(kids), f.w - 2.0 * PAD)
+            .code_lines(code, f.w - 2.0 * PAD)
             .into_iter()
             .map(|line| (CODE_BG, line))
             .collect();
@@ -24,38 +22,26 @@ impl Layout {
 
     /// Header row, code, then the saved result (marked outdated when the code
     /// changed since it ran).
-    pub fn lua_block(&mut self, node: &Value, kids: &[Value], f: Frame) {
-        let code = text_of(kids);
+    pub fn lua_block(&mut self, lua: &LuaBlock, f: Frame) {
         let width = f.w - 2.0 * PAD;
-        let output = attr_str(node, "output");
-        let error = attr_str(node, "error");
-        let has_result = output.is_some() || error.is_some();
-        let stale = has_result && attr_str(node, "ran_hash") != Some(fnv1a_32_hex(&code).as_str());
-
         let header = self
             .fonts
-            .sanitize(Face::Mono, if stale { "Lua (outdated)" } else { "Lua" });
+            .sanitize(Face::Mono, if lua.stale { "Lua (outdated)" } else { "Lua" });
         let header_w = self.fonts.width(Face::Mono, &header, CODE_SIZE);
         let mut rows = vec![(
             HEAD_BG,
             vec![Seg::plain(header, Face::Mono, header_w, MUTED)],
         )];
         rows.extend(
-            self.code_lines(&code, width)
+            self.code_lines(&lua.code, width)
                 .into_iter()
                 .map(|line| (CODE_BG, line)),
         );
-        // An empty output only says so when there is no error to show.
-        if let Some(out) = output.filter(|s| !s.is_empty() || error.is_none()) {
-            let text = if out.is_empty() {
-                "\u{2192} (no output)".to_string()
-            } else {
-                prefix_lines("\u{2192} ", out)
-            };
-            rows.extend(self.result_rows(&text, width, INK));
+        if let Some(out) = lua.shown_output() {
+            rows.extend(self.result_rows(&out, width, INK));
         }
-        if let Some(err) = error {
-            rows.extend(self.result_rows(&prefix_lines("! ", err), width, ERROR));
+        if let Some(err) = lua.shown_error() {
+            rows.extend(self.result_rows(&err, width, ERROR));
         }
         self.code_rows(&rows, f);
     }
@@ -99,23 +85,6 @@ impl Layout {
     }
 }
 
-fn prefix_lines(prefix: &str, text: &str) -> String {
-    text.split('\n')
-        .map(|l| format!("{prefix}{l}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn recolor(line: Line, color: Rgb) -> Line {
     line.into_iter().map(|s| Seg { color, ..s }).collect()
-}
-
-/// 32-bit FNV-1a over UTF-16 code units, as the editor stamps `ran_hash`.
-pub(super) fn fnv1a_32_hex(s: &str) -> String {
-    let mut h: u32 = 0x811c_9dc5;
-    for c in s.encode_utf16() {
-        h ^= u32::from(c);
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    format!("{h:08x}")
 }

@@ -1,6 +1,6 @@
 # Cards export to PDF/A-2u with a bespoke layout engine
 
-`GET /api/cards/:id/pdf` renders the *saved* card (`store::export_card`, never unsaved UI state) with `krilla` (pure Rust). `pdf/layout.rs` lays blocks out top-down into per-page `Op` lists (text/rect/image/link/alert icon), then `pdf/render.rs` replays them onto krilla pages — two passes, because the footer needs the page count.
+`GET /api/cards/:id/pdf` renders the *saved* card (`store::export_card`, never unsaved UI state) with `krilla` (pure Rust). The description is read through the typed model in `doc/` (ADR-0036); `pdf/` holds only layout and presentation. `pdf/layout.rs` lays blocks out top-down into per-page `Op` lists (text/rect/image/link/alert icon), then `pdf/render.rs` replays them onto krilla pages — two passes, because the footer needs the page count.
 
 ## Why
 

@@ -35,7 +35,7 @@ After any change:
 ## Working rules
 
 - **Never commit or push on your own.** Leave changes in the working tree; commit only when the user explicitly asks.
-- **Example PDFs must stay current.** Anything that can change PDF output (`backend/src/pdf*`, fonts, description schema) needs its corner cases in `backend/src/pdf/tests/examples.rs::corner_cases()`, then `UPDATE_EXAMPLES=1 cargo test --lib examples` to regenerate `docs/export-examples/` (and look at them); `example_pdfs_are_up_to_date` fails when they are stale.
+- **Example PDFs must stay current.** Anything that can change PDF output (`backend/src/pdf*`, `backend/src/doc/`, fonts, description schema) needs its corner cases in `backend/src/pdf/tests/examples.rs::corner_cases()`, then `UPDATE_EXAMPLES=1 cargo test --lib examples` to regenerate `docs/export-examples/` (and look at them); `example_pdfs_are_up_to_date` fails when they are stale.
 - **Keep docs in step.** When a change touches documented behaviour or a design decision, update the ADRs (`docs/adr/`), `UBIQUITOUS_LANGUAGE.md` for new/changed terms, `ShortcutHelp.tsx` + tooltips for shortcuts, and this file if architecture or workflow changes. A new design decision gets a new ADR (short: decision, **Why**, rules/consequences, considered and rejected); don't duplicate ADR content here.
 - Use current versions of everything and pin them (dependencies, Docker images, GitHub Actions SHAs).
 - Be brief in code and comments.
@@ -46,7 +46,7 @@ After any change:
 
 - **`store/`** is the only data I/O (ADR-0001): `paths.rs` (pure path helpers + the shared `check_*` validators, `is_valid_iso_date`), `io.rs` (JSON, atomic writes — `write_atomic`, also used by `drafts.rs` and `mirror/` —, file-op tracking, warnings), `boards.rs`, `labels.rs`, `lists.rs`, `cards.rs` (history), `card_index.rs` (`CardLocation`), `attachments.rs`, `gc.rs`, `mirror_snapshot.rs`, `walk.rs` (the only `read_dir` walker). `mod.rs` re-exports a flat API.
 - **Handlers** are thin: extract, call store, return JSON; mutating ones log action + file list.
-- `models.rs` all types/DTOs; `errors.rs` `AppError` (`NotFound`, `Io`, `TooLarge` 413, `BadRequest` 400, `Conflict` 409); `config.rs` settings file (ADR-0002); `drafts.rs` the crash draft of the open card in the config dir (ADR-0024; `SYNKBAN_DRAFTS=0` turns it off for shared e2e servers); `schema.rs` ProseMirror description validator driven by `frontend/src/schema.json` (ADR-0015); `pdf.rs` + `pdf/` PDF/A export (ADR-0012: `layout.rs` flow engine, `card.rs` card sections, `blocks`/`code`/`table`/`alert`/`images`/`footnotes` per content kind, `wrap`/`text`/`fonts`/`style` text and metrics, `render.rs` krilla replay); `mirror/` Readable Mirror HTML exporter + Desktop scheduler + `mirror-state.json` (ADR-0035); static files via `include_dir!("$CARGO_MANIFEST_DIR/static")`.
+- `models.rs` all types/DTOs; `errors.rs` `AppError` (`NotFound`, `Io`, `TooLarge` 413, `BadRequest` 400, `Conflict` 409); `config.rs` settings file (ADR-0002); `drafts.rs` the crash draft of the open card in the config dir (ADR-0024; `SYNKBAN_DRAFTS=0` turns it off for shared e2e servers); `schema.rs` ProseMirror description validator driven by `frontend/src/schema.json` (ADR-0015); `doc/` the typed, lenient read model of descriptions that both exporters render from (`Description::parse`, footnote numbering, link safety, Lua staleness; ADR-0036); `pdf.rs` + `pdf/` PDF/A export (ADR-0012: `layout.rs` flow engine, `card.rs` card sections, `blocks`/`code`/`table`/`alert`/`images`/`footnotes` per content kind, `wrap`/`text`/`fonts`/`style` text and metrics, `render.rs` krilla replay); `mirror/` Readable Mirror HTML exporter + Desktop scheduler + `mirror-state.json` (ADR-0035); static files via `include_dir!("$CARGO_MANIFEST_DIR/static")`.
 - `lib.rs` exposes `run_server` (`DesktopMode(false)`) and `run_desktop_server` (`DesktopMode(true)`, token + random port, ADR-0003), both behind `guard.rs` (no CORS; Host/Origin check, ADR-0034); `main.rs` is a thin entry (including `synkban export <output-dir>`); `build.rs` is a no-op. `log_timestamp()` gives UTC `HH:MM:SS`.
 
 ### Frontend (`frontend/src/`)
@@ -98,6 +98,7 @@ After any change:
 | 0033 | Top-layer overlays: `<dialog>.showModal()` (`modalDialog.ts`) and `popover="manual"` (`floatingPopup.ts`) |
 | 0034 | No CORS; Host/Origin guard against cross-site and DNS rebinding (`guard.rs`, `ALLOWED_HOSTS`) |
 | 0035 | Readable mirror (`mirror/`, `synkban export`, Desktop scheduler & manifest safety) |
+| 0036 | Typed description read model (`doc/`): lenient parse at read, strict schema at write |
 
 ## Data model (summary)
 
@@ -166,7 +167,7 @@ DELETE /api/cards/:cid/attachments/:att_id    → 204 (also strips inline refere
 - **Backend endpoint:** types in `models.rs` → store function (re-export in `store/mod.rs`) → handler in `handlers/*.rs` → route in `main.rs` → `cargo fmt`/`clippy`/`build` (zero warnings) → integration test.
 - **Frontend page:** component in `pages/`, route in `index.tsx`, `api.ts`/`types.ts` as needed.
 - **Frontend component:** `components/`, styles in `app.css`, import in parent.
-- **Data model change:** `models.rs` → `types.ts` → store read/write → `api.ts`; document breaking changes; consider PDF/diff/filter (ADR-0012, 0005).
+- **Data model change:** `models.rs` → `types.ts` → store read/write → `api.ts`; document breaking changes; consider PDF/diff/filter (ADR-0012, 0005). Description schema changes go through `doc/` before the renderers (ADR-0036).
 - **Shortcut:** ADR-0008 checklist (tooltip, help dialog, tooltips spec).
 
 ## Common pitfalls

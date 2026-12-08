@@ -5,8 +5,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
-use serde_json::Value;
-
+use crate::doc::{Block, Cell, Description, Doc, Inline, LuaBlock, Marks, Table};
 use crate::models::{Attachment, Card, Label};
 use crate::store::{MirrorArchivedCard, MirrorBoard, MirrorSnapshot};
 
@@ -111,21 +110,6 @@ pub fn label_fg_hex(bg_hex: &str) -> &'static str {
     }
 }
 
-fn is_safe_url(u: &str) -> bool {
-    ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|p| u.len() > p.len() && u[..p.len()].eq_ignore_ascii_case(p))
-}
-
-pub(super) fn fnv1a_32_hex(s: &str) -> String {
-    let mut h: u32 = 0x811c_9dc5;
-    for c in s.encode_utf16() {
-        h ^= u32::from(c);
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    format!("{h:08x}")
-}
-
 fn human_size(n: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
     let mut v = n as f64;
@@ -141,55 +125,22 @@ fn human_size(n: u64) -> String {
     }
 }
 
-struct FootnoteCtx<'a> {
-    defs: HashMap<&'a str, &'a Value>,
-    order: Vec<(String, usize)>,
-    ref_counts: HashMap<String, usize>,
-    ref_ids: Vec<(String, String)>, // (id, back_anchor_id)
-}
-
-impl<'a> FootnoteCtx<'a> {
-    fn from_doc(doc: &'a Value) -> Self {
-        let defs = content_of(doc)
-            .iter()
-            .filter(|n| is_type(n, "footnote_list"))
-            .flat_map(content_of)
-            .filter(|n| is_type(n, "footnote_def"))
-            .filter_map(|def| Some((str_attr(def, "id")?, def)))
-            .collect();
-        Self {
-            defs,
-            order: Vec::new(),
-            ref_counts: HashMap::new(),
-            ref_ids: Vec::new(),
-        }
-    }
-
-    fn register_ref(&mut self, id: &str) -> Option<(usize, String)> {
-        if !self.defs.contains_key(id) {
-            return None;
-        }
-        let num = if let Some((_, n)) = self.order.iter().find(|(k, _)| k == id) {
-            *n
-        } else {
-            let n = self.order.len() + 1;
-            self.order.push((id.to_string(), n));
-            n
-        };
-        let occ = self.ref_counts.entry(id.to_string()).or_insert(0);
-        *occ += 1;
-        let anchor = format!("fnref-{num}-{}", *occ);
-        if *occ == 1 {
-            self.ref_ids.push((id.to_string(), anchor.clone()));
-        }
-        Some((num, anchor))
-    }
-}
-
 struct CardRenderCtx<'a> {
     attachments: &'a BTreeMap<String, String>,
     att_by_id: HashMap<&'a str, &'a Attachment>,
-    footnotes: FootnoteCtx<'a>,
+    doc: &'a Doc,
+    /// References shown so far, per footnote number - 1 (anchor ids).
+    ref_counts: Vec<usize>,
+}
+
+impl CardRenderCtx<'_> {
+    /// Number and anchor id of the next reference to footnote `id`.
+    fn register_ref(&mut self, id: &str) -> Option<(usize, String)> {
+        let num = self.doc.footnote_number(id)?;
+        let occ = &mut self.ref_counts[num - 1];
+        *occ += 1;
+        Some((num, format!("fnref-{num}-{occ}")))
+    }
 }
 
 /// Board colour of boards without one (the app's default).
@@ -303,10 +254,7 @@ fn render_description_section(
     att_filenames: &BTreeMap<String, String>,
     out: &mut String,
 ) {
-    if card.description.trim().is_empty() {
-        return;
-    }
-    let Ok(doc) = serde_json::from_str::<Value>(&card.description) else {
+    let Description::Rich(doc) = Description::parse(&card.description) else {
         return;
     };
     let mut ctx = CardRenderCtx {
@@ -316,11 +264,12 @@ fn render_description_section(
             .iter()
             .map(|a| (a.id.as_str(), a))
             .collect(),
-        footnotes: FootnoteCtx::from_doc(&doc),
+        doc: &doc,
+        ref_counts: vec![0; doc.footnotes.len()],
     };
     let mut body_html = String::new();
-    render_blocks(content_of(&doc), &mut body_html, &mut ctx);
-    let footnotes_html = render_footnotes(&ctx.footnotes);
+    render_blocks(&doc.blocks, &mut body_html, &mut ctx);
+    let footnotes_html = render_footnotes(&ctx);
     if !body_html.trim().is_empty() || !footnotes_html.is_empty() {
         out.push_str(
             "  <section class=\"card-section card-description\">\n    <h2>Description</h2>\n",
@@ -386,165 +335,95 @@ fn render_attachments_section(
     }
 }
 
-/// A node's `content` children (none when absent or malformed).
-fn content_of(node: &Value) -> &[Value] {
-    node.get("content")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
-}
-
-fn is_type(node: &Value, kind: &str) -> bool {
-    node.get("type").and_then(Value::as_str) == Some(kind)
-}
-
-fn str_attr<'a>(node: &'a Value, name: &str) -> Option<&'a str> {
-    node.get("attrs")?.get(name)?.as_str()
-}
-
-fn render_blocks(nodes: &[Value], out: &mut String, ctx: &mut CardRenderCtx<'_>) {
-    for node in nodes {
-        let content = content_of(node);
-        match node.get("type").and_then(Value::as_str).unwrap_or("") {
-            "paragraph" => {
+fn render_blocks(blocks: &[Block], out: &mut String, ctx: &mut CardRenderCtx<'_>) {
+    for block in blocks {
+        match block {
+            Block::Paragraph(content) => {
                 out.push_str("<p>");
                 render_inline(content, out, ctx);
                 out.push_str("</p>\n");
             }
-            "heading" => {
-                let tag = heading_tag(node.pointer("/attrs/level").and_then(Value::as_u64));
+            Block::Heading { level, content } => {
+                let tag = heading_tag(*level);
                 let _ = write!(out, "<{tag}>");
                 render_inline(content, out, ctx);
                 let _ = writeln!(out, "</{tag}>");
             }
-            "blockquote" => {
+            Block::Blockquote(content) => {
                 out.push_str("<blockquote>\n");
                 render_blocks(content, out, ctx);
                 out.push_str("</blockquote>\n");
             }
-            "alert" => {
-                let (cls, title) = alert_kind(str_attr(node, "kind"));
+            Block::Alert { kind, content } => {
                 let _ = writeln!(
                     out,
-                    "<aside class=\"alert alert--{cls}\">\n<strong class=\"alert-title\">{title}</strong>"
+                    "<aside class=\"alert alert--{}\">\n<strong class=\"alert-title\">{}</strong>",
+                    kind.name(),
+                    kind.label()
                 );
                 render_blocks(content, out, ctx);
                 out.push_str("</aside>\n");
             }
-            "code_block" => {
-                let _ = writeln!(
-                    out,
-                    "<pre><code>{}</code></pre>",
-                    escape_html(&text_of(content))
-                );
+            Block::CodeBlock(code) => {
+                let _ = writeln!(out, "<pre><code>{}</code></pre>", escape_html(code));
             }
-            "lua_block" => render_lua_block(node, out),
-            "bullet_list" => {
+            Block::Lua(lua) => render_lua_block(lua, out),
+            Block::BulletList(items) => {
                 out.push_str("<ul>\n");
-                render_list_items(content, out, ctx);
+                render_list_items(items, out, ctx);
                 out.push_str("</ul>\n");
             }
-            "ordered_list" => {
-                match node.pointer("/attrs/order").and_then(Value::as_u64) {
-                    Some(order) if order != 1 => {
-                        let _ = writeln!(out, "<ol start=\"{order}\">");
-                    }
-                    _ => out.push_str("<ol>\n"),
+            Block::OrderedList { start, items } => {
+                if *start == 1 {
+                    out.push_str("<ol>\n");
+                } else {
+                    let _ = writeln!(out, "<ol start=\"{start}\">");
                 }
-                render_list_items(content, out, ctx);
+                render_list_items(items, out, ctx);
                 out.push_str("</ol>\n");
             }
-            "table" => {
-                let matrix = node
-                    .pointer("/attrs/matrix")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                render_table(content, matrix, out, ctx);
-            }
+            Block::Table(t) => render_table(t, out, ctx),
             // Rendered after the body, numbered by first reference.
-            "footnote_list" => {}
-            _ => {
-                if !content.is_empty() {
-                    render_blocks(content, out, ctx);
-                } else if node.get("text").is_some() {
-                    render_inline(std::slice::from_ref(node), out, ctx);
-                }
-            }
+            Block::FootnoteList => {}
+            Block::Unknown(content) => render_blocks(content, out, ctx),
+            Block::Loose(node) => render_inline(node.as_slice(), out, ctx),
         }
     }
 }
 
 /// Card title is h1 and section headers h2, so description h1..h3 become h2..h4.
-fn heading_tag(level: Option<u64>) -> &'static str {
-    match level.unwrap_or(1).clamp(1, 3) {
+fn heading_tag(level: u64) -> &'static str {
+    match level.clamp(1, 3) {
         1 => "h2",
         2 => "h3",
         _ => "h4",
     }
 }
 
-/// CSS modifier and title of an alert `kind`; unknown kinds are notes.
-fn alert_kind(kind: Option<&str>) -> (&'static str, &'static str) {
-    match kind.unwrap_or("note") {
-        "tip" => ("tip", "Tip"),
-        "important" => ("important", "Important"),
-        "warning" => ("warning", "Warning"),
-        "caution" => ("caution", "Caution"),
-        _ => ("note", "Note"),
-    }
-}
-
-/// Concatenated `text` of the nodes (code block content).
-fn text_of(nodes: &[Value]) -> String {
-    nodes
-        .iter()
-        .filter_map(|n| n.get("text").and_then(Value::as_str))
-        .collect()
-}
-
-/// Every line of `text` behind `marker` (`→ ` output, `! ` error).
-fn prefix_lines(text: &str, marker: &str) -> String {
-    text.split('\n')
-        .map(|l| format!("{marker}{l}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// Code plus its last saved result; a result from different code is marked
-/// outdated (the hash the editor stored when running, ADR-0028).
-fn render_lua_block(node: &Value, out: &mut String) {
-    let code = text_of(content_of(node));
-    let output = str_attr(node, "output");
-    let error = str_attr(node, "error");
-    let has_result = output.is_some() || error.is_some();
-    let stale = has_result && str_attr(node, "ran_hash") != Some(fnv1a_32_hex(&code).as_str());
-    let header = if stale { "Lua (outdated)" } else { "Lua" };
-
+/// outdated (ADR-0028).
+fn render_lua_block(lua: &LuaBlock, out: &mut String) {
+    let header = if lua.stale { "Lua (outdated)" } else { "Lua" };
     out.push_str("<div class=\"lua-block\">\n");
     let _ = writeln!(out, "<div class=\"lua-header\">{header}</div>");
     let _ = writeln!(
         out,
         "<pre><code class=\"language-lua\">{}</code></pre>",
-        escape_html(&code)
+        escape_html(&lua.code)
     );
-    if has_result {
+    if lua.has_result() {
         out.push_str("<div class=\"lua-result\">");
-        // An empty output is only worth showing when there is no error.
-        if let Some(output) = output.filter(|s| !s.is_empty() || error.is_none()) {
-            let rendered = if output.is_empty() {
-                "→ (no output)".to_string()
-            } else {
-                prefix_lines(output, "→ ")
-            };
-            let _ = write!(out, "<samp>{}</samp>", escape_html(&rendered));
+        if let Some(output) = lua.shown_output() {
+            let _ = write!(out, "<samp>{}</samp>", escape_html(&output));
         }
-        if let Some(error) = error {
-            if output.is_some() {
+        if let Some(error) = lua.shown_error() {
+            if lua.output.is_some() {
                 out.push('\n');
             }
             let _ = write!(
                 out,
                 "<samp class=\"lua-error\">{}</samp>",
-                escape_html(&prefix_lines(error, "! "))
+                escape_html(&error)
             );
         }
         out.push_str("</div>\n");
@@ -552,21 +431,19 @@ fn render_lua_block(node: &Value, out: &mut String) {
     out.push_str("</div>\n");
 }
 
-fn render_list_items(items: &[Value], out: &mut String, ctx: &mut CardRenderCtx<'_>) {
+fn render_list_items(items: &[Vec<Block>], out: &mut String, ctx: &mut CardRenderCtx<'_>) {
     for item in items {
         out.push_str("<li>");
-        if let Some(blocks) = item.get("content").and_then(Value::as_array) {
-            render_blocks(blocks, out, ctx);
-        }
+        render_blocks(item, out, ctx);
         out.push_str("</li>\n");
     }
 }
 
-fn render_table(rows: &[Value], matrix: bool, out: &mut String, ctx: &mut CardRenderCtx<'_>) {
-    if rows.is_empty() {
+fn render_table(t: &Table, out: &mut String, ctx: &mut CardRenderCtx<'_>) {
+    if t.rows.is_empty() {
         return;
     }
-    let class = if matrix {
+    let class = if t.matrix {
         "doc-table doc-table--matrix"
     } else {
         "doc-table"
@@ -574,16 +451,15 @@ fn render_table(rows: &[Value], matrix: bool, out: &mut String, ctx: &mut CardRe
     out.push_str("<div class=\"table-wrap\">\n<table class=\"");
     out.push_str(class);
     out.push_str("\">\n");
-    for (ri, row) in rows.iter().enumerate() {
+    for (ri, row) in t.rows.iter().enumerate() {
         out.push_str("<tr>");
-        for (ci, cell) in content_of(row).iter().enumerate() {
+        for (ci, cell) in row.iter().enumerate() {
             // A matrix's first row and column are headers; its corner is blank.
-            let corner = matrix && ri == 0 && ci == 0;
-            let header_cell = is_type(cell, "table_header");
-            let is_header = if matrix {
-                !corner && (ri == 0 || ci == 0 || header_cell)
+            let corner = t.matrix && ri == 0 && ci == 0;
+            let is_header = if t.matrix {
+                !corner && (ri == 0 || ci == 0 || cell.header)
             } else {
-                ri == 0 || header_cell
+                ri == 0 || cell.header
             };
             let tag = if is_header { "th" } else { "td" };
             let _ = write!(out, "<{tag}");
@@ -602,64 +478,52 @@ fn render_table(rows: &[Value], matrix: bool, out: &mut String, ctx: &mut CardRe
     out.push_str("</table>\n</div>\n");
 }
 
-fn write_cell_attrs(cell: &Value, out: &mut String) {
-    let span = |name: &str| {
-        cell.pointer(&format!("/attrs/{name}"))
-            .and_then(Value::as_u64)
-            .unwrap_or(1)
-    };
-    let (colspan, rowspan) = (span("colspan"), span("rowspan"));
-    if colspan > 1 {
-        let _ = write!(out, " colspan=\"{colspan}\"");
+fn write_cell_attrs(cell: &Cell, out: &mut String) {
+    if cell.colspan > 1 {
+        let _ = write!(out, " colspan=\"{}\"", cell.colspan);
     }
-    if rowspan > 1 {
-        let _ = write!(out, " rowspan=\"{rowspan}\"");
+    if cell.rowspan > 1 {
+        let _ = write!(out, " rowspan=\"{}\"", cell.rowspan);
     }
-    if let Some(a) = str_attr(cell, "align").filter(|a| matches!(*a, "left" | "center" | "right")) {
-        let _ = write!(out, " data-align=\"{a}\"");
+    if let Some(a) = cell.align {
+        let _ = write!(out, " data-align=\"{}\"", a.name());
     }
 }
 
 /// A cell holding a single paragraph renders inline, without a `<p>`.
-fn render_cell_content(cell: &Value, out: &mut String, ctx: &mut CardRenderCtx<'_>) {
-    let Some(blocks) = cell.get("content").and_then(Value::as_array) else {
-        return;
-    };
-    match blocks.as_slice() {
-        [only] if is_type(only, "paragraph") => render_inline(content_of(only), out, ctx),
-        _ => render_blocks(blocks, out, ctx),
+fn render_cell_content(cell: &Cell, out: &mut String, ctx: &mut CardRenderCtx<'_>) {
+    match cell.blocks.as_slice() {
+        [Block::Paragraph(content)] => render_inline(content, out, ctx),
+        blocks => render_blocks(blocks, out, ctx),
     }
 }
 
-fn render_inline(nodes: &[Value], out: &mut String, ctx: &mut CardRenderCtx<'_>) {
+fn render_inline(nodes: &[Inline], out: &mut String, ctx: &mut CardRenderCtx<'_>) {
     for n in nodes {
-        match n.get("type").and_then(Value::as_str) {
-            Some("hard_break") => out.push_str("<br>"),
-            Some("footnote_ref") => {
-                if let Some((num, anchor)) =
-                    str_attr(n, "id").and_then(|id| ctx.footnotes.register_ref(id))
-                {
+        match n {
+            Inline::HardBreak => out.push_str("<br>"),
+            Inline::FootnoteRef(id) => {
+                if let Some((num, anchor)) = id.as_deref().and_then(|id| ctx.register_ref(id)) {
                     let _ = write!(
                         out,
                         "<sup id=\"{anchor}\"><a href=\"#fn-{num}\">[{num}]</a></sup>"
                     );
                 }
             }
-            Some("image") => render_image(n, out, ctx),
-            _ => {
-                if let Some(text) = n.get("text").and_then(Value::as_str) {
-                    out.push_str(&render_marked_text(text, n.get("marks")));
-                }
-            }
+            Inline::Image { att, alt } => render_image(
+                att.as_deref().unwrap_or(""),
+                alt.as_deref().unwrap_or(""),
+                out,
+                ctx,
+            ),
+            Inline::Text { text, marks } => out.push_str(&render_marked_text(text, marks)),
         }
     }
 }
 
 /// An inline image from the card's mirrored attachments, or a placeholder
 /// naming it when the attachment is gone.
-fn render_image(node: &Value, out: &mut String, ctx: &CardRenderCtx<'_>) {
-    let att_id = str_attr(node, "att").unwrap_or("");
-    let alt = str_attr(node, "alt").unwrap_or("");
+fn render_image(att_id: &str, alt: &str, out: &mut String, ctx: &CardRenderCtx<'_>) {
     let Some(disk_name) = ctx.attachments.get(att_id) else {
         let label = if alt.is_empty() { "image" } else { alt };
         let _ = write!(
@@ -686,47 +550,9 @@ fn render_image(node: &Value, out: &mut String, ctx: &CardRenderCtx<'_>) {
     );
 }
 
-const HIGHLIGHT_COLORS: [&str; 8] = [
-    "yellow", "orange", "red", "pink", "purple", "blue", "green", "gray",
-];
-
-/// The text node's formatting marks, unknown or unsafe ones dropped.
-#[derive(Default)]
-struct Marks<'a> {
-    bold: bool,
-    italic: bool,
-    code: bool,
-    highlight: Option<&'a str>,
-    link_href: Option<&'a str>,
-    link_title: Option<&'a str>,
-}
-
-impl<'a> Marks<'a> {
-    fn parse(marks: Option<&'a Value>) -> Self {
-        let mut out = Self::default();
-        for m in marks.and_then(Value::as_array).into_iter().flatten() {
-            match m.get("type").and_then(Value::as_str) {
-                Some("strong") => out.bold = true,
-                Some("em") => out.italic = true,
-                Some("code") => out.code = true,
-                Some("highlight") => {
-                    out.highlight = str_attr(m, "color").filter(|c| HIGHLIGHT_COLORS.contains(c));
-                }
-                Some("link") => {
-                    out.link_href = str_attr(m, "href").filter(|u| is_safe_url(u));
-                    out.link_title = str_attr(m, "title");
-                }
-                _ => {}
-            }
-        }
-        out
-    }
-}
-
 /// Escaped `text` wrapped in its marks, innermost first: code, em, strong,
 /// mark, link.
-fn render_marked_text(text: &str, marks: Option<&Value>) -> String {
-    let marks = Marks::parse(marks);
+fn render_marked_text(text: &str, marks: &Marks) -> String {
     let mut seg = escape_html(text);
     if marks.code {
         seg = format!("<code>{seg}</code>");
@@ -738,55 +564,48 @@ fn render_marked_text(text: &str, marks: Option<&Value>) -> String {
         seg = format!("<strong>{seg}</strong>");
     }
     if let Some(color) = marks.highlight {
-        seg = format!("<mark data-color=\"{color}\">{seg}</mark>");
+        seg = format!("<mark data-color=\"{}\">{seg}</mark>", color.name());
     }
-    if let Some(href) = marks.link_href {
-        let title_attr = marks
-            .link_title
+    if let Some(link) = &marks.link {
+        let title_attr = link
+            .title
+            .as_deref()
             .filter(|t| !t.is_empty())
             .map(|t| format!(" title=\"{}\"", escape_html(t)))
             .unwrap_or_default();
         seg = format!(
             "<a href=\"{}\"{title_attr} target=\"_blank\" rel=\"noopener noreferrer\">{seg}</a>",
-            escape_html(href)
+            escape_html(&link.href)
         );
     }
     seg
 }
 
-fn render_footnotes(footnotes: &FootnoteCtx<'_>) -> String {
-    if footnotes.order.is_empty() {
+/// Footnotes are plain text: marks are dropped, paragraphs become breaks.
+fn render_footnotes(ctx: &CardRenderCtx<'_>) -> String {
+    if ctx.doc.footnotes.is_empty() {
         return String::new();
     }
     let mut out = String::from("<section class=\"footnotes\" aria-label=\"Footnotes\">\n<ol>\n");
-    for (id, num) in &footnotes.order {
-        let Some(def) = footnotes.defs.get(id.as_str()) else {
-            continue;
-        };
-        let back_id = footnotes
-            .ref_ids
-            .iter()
-            .find(|(k, _)| k == id)
-            .map(|(_, a)| a.as_str())
-            .unwrap_or("");
+    for (i, note) in ctx.doc.footnotes.iter().enumerate() {
+        let num = i + 1;
         let _ = write!(out, "<li id=\"fn-{num}\">");
-        // Footnotes are plain text: marks are dropped, paragraphs become breaks.
-        for (pi, p) in content_of(def).iter().enumerate() {
+        for (pi, p) in note.paragraphs.iter().enumerate() {
             if pi > 0 {
                 out.push_str("<br>");
             }
-            for n in content_of(p) {
-                if is_type(n, "hard_break") {
-                    out.push_str("<br>");
-                } else if let Some(t) = n.get("text").and_then(Value::as_str) {
-                    out.push_str(&escape_html(t));
+            for n in p {
+                match n {
+                    Inline::HardBreak => out.push_str("<br>"),
+                    Inline::Text { text, .. } => out.push_str(&escape_html(text)),
+                    _ => {}
                 }
             }
         }
-        if !back_id.is_empty() {
+        if ctx.ref_counts[i] > 0 {
             let _ = write!(
                 out,
-                " <a class=\"footnote-back\" href=\"#{back_id}\" aria-label=\"Back to reference\">↩</a>"
+                " <a class=\"footnote-back\" href=\"#fnref-{num}-1\" aria-label=\"Back to reference\">↩</a>"
             );
         }
         out.push_str("</li>\n");
@@ -1125,6 +944,7 @@ const INDEX_SCRIPT: &str = r##"<script>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::fnv1a_32_hex;
     use crate::models::{BoardMode, ChecklistItem};
 
     #[test]
@@ -1262,16 +1082,19 @@ mod tests {
     fn block_helpers_map_levels_kinds_labels_and_lua_results() {
         assert_eq!(archived_list_label(Some("Todo")), "Archived (from Todo)");
         assert_eq!(archived_list_label(None), "Archived (orphaned)");
-        assert_eq!(heading_tag(None), "h2");
-        assert_eq!(heading_tag(Some(2)), "h3");
-        assert_eq!(heading_tag(Some(9)), "h4");
-        assert_eq!(alert_kind(Some("bogus")), ("note", "Note"));
+        assert_eq!(heading_tag(0), "h2");
+        assert_eq!(heading_tag(2), "h3");
+        assert_eq!(heading_tag(9), "h4");
 
         let lua = |attrs: serde_json::Value| {
-            let node = serde_json::json!({ "type": "lua_block", "attrs": attrs,
-                "content": [{ "type": "text", "text": "x" }] });
+            let doc = Doc::from_value(&serde_json::json!({ "type": "doc", "content": [{
+                "type": "lua_block", "attrs": attrs,
+                "content": [{ "type": "text", "text": "x" }] }] }));
+            let [Block::Lua(lua)] = doc.blocks.as_slice() else {
+                panic!("one lua block");
+            };
             let mut out = String::new();
-            render_lua_block(&node, &mut out);
+            render_lua_block(lua, &mut out);
             out
         };
         let failed = lua(serde_json::json!({ "output": "", "error": "a\nb" }));

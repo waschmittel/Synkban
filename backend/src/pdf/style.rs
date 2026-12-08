@@ -1,5 +1,7 @@
 //! Page geometry, type sizes and colours.
 
+use crate::doc::HighlightColor;
+
 pub(super) const PAGE_W: f32 = 595.0;
 pub(super) const PAGE_H: f32 = 842.0;
 pub(super) const MARGIN: f32 = 50.0;
@@ -64,17 +66,16 @@ pub(super) fn line_height(size: f32) -> f32 {
 }
 
 /// Print-friendly pastel RGB for each `highlight` mark color (ADR-0031).
-pub(super) fn highlight_rgb(name: &str) -> Option<Rgb> {
-    match name {
-        "yellow" => Some([0xfe, 0xf0, 0x8a]),
-        "orange" => Some([0xfe, 0xd7, 0xaa]),
-        "red" => Some([0xfe, 0xca, 0xca]),
-        "pink" => Some([0xfb, 0xcf, 0xe8]),
-        "purple" => Some([0xe9, 0xd5, 0xff]),
-        "blue" => Some([0xbf, 0xdb, 0xfe]),
-        "green" => Some([0xbb, 0xf7, 0xd0]),
-        "gray" => Some([0xe5, 0xe7, 0xeb]),
-        _ => None,
+pub(super) fn highlight_rgb(color: HighlightColor) -> Rgb {
+    match color {
+        HighlightColor::Yellow => [0xfe, 0xf0, 0x8a],
+        HighlightColor::Orange => [0xfe, 0xd7, 0xaa],
+        HighlightColor::Red => [0xfe, 0xca, 0xca],
+        HighlightColor::Pink => [0xfb, 0xcf, 0xe8],
+        HighlightColor::Purple => [0xe9, 0xd5, 0xff],
+        HighlightColor::Blue => [0xbf, 0xdb, 0xfe],
+        HighlightColor::Green => [0xbb, 0xf7, 0xd0],
+        HighlightColor::Gray => [0xe5, 0xe7, 0xeb],
     }
 }
 

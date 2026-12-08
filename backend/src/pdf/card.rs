@@ -2,16 +2,14 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
-
 use super::blocks::{heading_level, section_end, Frame};
 use super::fonts::{Face, Fonts};
 use super::images::prepare_picture;
 use super::layout::{Align, Layout, Op};
-use super::node::node_type;
 use super::style::*;
 use super::text::{parse_md, plain_md, Span};
 use super::CardExport;
+use crate::doc::{Description, Doc};
 use crate::errors::AppError;
 use crate::models::{Attachment, ChecklistItem, Label};
 
@@ -139,23 +137,16 @@ fn due_date(l: &mut Layout, due: &str) {
 }
 
 fn description(l: &mut Layout, description: &str) {
-    match serde_json::from_str::<Value>(description) {
-        Ok(doc) => rich_description(l, doc),
-        Err(_) if !description.trim().is_empty() => plain_description(l, description),
-        Err(_) => {}
+    match Description::parse(description) {
+        Description::Rich(doc) => rich_description(l, &doc),
+        Description::Plain(text) => plain_description(l, &text),
+        Description::Empty => {}
     }
 }
 
-fn rich_description(l: &mut Layout, mut doc: Value) {
-    let Some(Value::Array(mut content)) = doc.get_mut("content").map(Value::take) else {
-        return;
-    };
-    let footnotes = if content.last().and_then(node_type) == Some("footnote_list") {
-        content.pop()
-    } else {
-        None
-    };
-    l.load_footnotes(footnotes.as_ref(), &content);
+fn rich_description(l: &mut Layout, doc: &Doc) {
+    l.load_footnotes(doc);
+    let content = &doc.blocks;
     if content.is_empty() {
         return;
     }
@@ -163,7 +154,7 @@ fn rich_description(l: &mut Layout, mut doc: Value) {
     // with the first block only (a big first block must not drag it away).
     let by_heading = heading_level(&content[0]).is_some();
     let first = &content[..if by_heading {
-        section_end(&content, 0)
+        section_end(content, 0)
     } else {
         1
     }];

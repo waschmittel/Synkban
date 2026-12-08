@@ -2,15 +2,13 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
-
 use super::blocks::Frame;
 use super::footnotes::note_refs;
 use super::layout::{lines_to_keep, Align, Layout};
-use super::node::{attr_str, content};
 use super::style::*;
-use super::text::{inline, paragraphs, Span};
+use super::text::{inline, Span};
 use super::wrap::{line_width, Line};
+use crate::doc::{self, CellAlign};
 
 const MIN_COL_W: f32 = 30.0;
 const CELL_PAD: f32 = 4.0;
@@ -46,8 +44,8 @@ impl Layout {
     /// fit; a longer table splits between rows and repeats its header.
     /// Matrices (`matrix == true`) leave the top-left corner open and style
     /// both the first row and the first column as centred headers.
-    pub fn table(&mut self, rows: &[Value], f: Frame, matrix: bool) {
-        let Some(t) = self.measure_table(rows, f, matrix) else {
+    pub fn table(&mut self, table: &doc::Table, f: Frame) {
+        let Some(t) = self.measure_table(&table.rows, f, table.matrix) else {
             return;
         };
         let n = t.cells.len();
@@ -69,7 +67,7 @@ impl Layout {
         self.gap(8.0);
     }
 
-    fn measure_table(&self, rows: &[Value], f: Frame, matrix: bool) -> Option<Table> {
+    fn measure_table(&self, rows: &[Vec<doc::Cell>], f: Frame, matrix: bool) -> Option<Table> {
         let size = f.size - 1.0;
         let cells: Vec<Vec<Cell>> = rows
             .iter()
@@ -178,9 +176,13 @@ impl Layout {
     }
 }
 
-fn table_cells(row: &Value, ri: usize, matrix: bool, fn_map: &HashMap<String, usize>) -> Vec<Cell> {
-    content(row)
-        .iter()
+fn table_cells(
+    row: &[doc::Cell],
+    ri: usize,
+    matrix: bool,
+    fn_map: &HashMap<String, usize>,
+) -> Vec<Cell> {
+    row.iter()
         .enumerate()
         .map(|(ci, cell)| {
             let corner = matrix && ri == 0 && ci == 0;
@@ -191,7 +193,7 @@ fn table_cells(row: &Value, ri: usize, matrix: bool, fn_map: &HashMap<String, us
             };
             let mut spans = Vec::new();
             if !corner {
-                for (pi, p) in paragraphs(cell).enumerate() {
+                for (pi, p) in cell.paragraphs.iter().enumerate() {
                     if pi > 0 {
                         spans.push(Span::plain("\n"));
                     }
@@ -203,9 +205,9 @@ fn table_cells(row: &Value, ri: usize, matrix: bool, fn_map: &HashMap<String, us
             } else if header {
                 Align::Center
             } else {
-                match attr_str(cell, "align") {
-                    Some("center") => Align::Center,
-                    Some("right") => Align::Right,
+                match cell.align {
+                    Some(CellAlign::Center) => Align::Center,
+                    Some(CellAlign::Right) => Align::Right,
                     _ => Align::Left,
                 }
             };
