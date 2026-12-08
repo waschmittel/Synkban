@@ -1,12 +1,13 @@
 //! Board CRUD + on-disk board.json shape. Labels live on the board record
 //! (loaded/saved via `BoardFile`) but their CRUD is in `super::labels`.
 
+use std::cmp::Ordering;
 use std::fs;
 use std::path::Path;
 
 use crate::errors::AppError;
 use crate::models::*;
-use crate::store::io::{now_timestamp, read_json, track, write_json};
+use crate::store::io::{now_timestamp, read_json, set_archived, track, write_json};
 use crate::store::paths::*;
 use crate::store::walk;
 
@@ -49,7 +50,7 @@ impl From<BoardFile> for Board {
 
 pub(crate) fn read_board_file(data_dir: &Path, board_id: &str) -> Result<BoardFile, AppError> {
     check_id(board_id)?;
-    let path = board_dir(data_dir, board_id).join("board.json");
+    let path = board_json(data_dir, board_id);
     if !path.exists() {
         return Err(AppError::NotFound("Board not found".into()));
     }
@@ -57,18 +58,19 @@ pub(crate) fn read_board_file(data_dir: &Path, board_id: &str) -> Result<BoardFi
 }
 
 pub(crate) fn write_board_file(data_dir: &Path, bf: &BoardFile) -> Result<(), AppError> {
-    write_json(&board_dir(data_dir, &bf.id).join("board.json"), bf)
+    write_json(&board_json(data_dir, &bf.id), bf)
+}
+
+/// Position order of boards, lists and cards; a NaN from a hand-edited file ties.
+pub(crate) fn cmp_position(a: f64, b: f64) -> Ordering {
+    a.partial_cmp(&b).unwrap_or(Ordering::Equal)
 }
 
 pub fn list_boards(data_dir: &Path) -> Result<Vec<Board>, AppError> {
     let mut boards = scan_boards(data_dir, false)?;
-    // Sort by position ASC; created_at DESC breaks ties (legacy rows have position 0).
-    boards.sort_by(|a, b| {
-        a.position
-            .partial_cmp(&b.position)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(b.created_at.cmp(&a.created_at))
-    });
+    // created_at DESC breaks ties (legacy rows have position 0).
+    boards
+        .sort_by(|a, b| cmp_position(a.position, b.position).then(b.created_at.cmp(&a.created_at)));
     Ok(boards)
 }
 
@@ -87,24 +89,32 @@ pub fn list_boards_with_stats(
     let mut boards = list_boards(data_dir)?;
     let mtimes = crate::store::io::get_per_board_mtimes(data_dir)?;
     for b in &mut boards {
-        let mut stats = BoardStats {
-            edited_at: mtimes.get(&b.id).copied().unwrap_or(0),
-            ..Default::default()
-        };
-        for list_id in walk::list_ids(data_dir, &b.id)? {
-            for c in walk::cards(data_dir, &b.id, &list_id)? {
-                if c.archived {
-                    continue;
-                }
-                stats.cards += 1;
-                if let (Some(due), Some(today)) = (c.due_date.as_deref(), today) {
-                    stats.overdue += usize::from(due < today);
-                }
-            }
-        }
+        let mut stats = card_stats(data_dir, &b.id, today)?;
+        stats.edited_at = mtimes.get(&b.id).copied().unwrap_or(0);
         b.stats = Some(stats);
     }
     Ok(boards)
+}
+
+/// Active cards of a board and how many are due before `today`.
+fn card_stats(
+    data_dir: &Path,
+    board_id: &str,
+    today: Option<&str>,
+) -> Result<BoardStats, AppError> {
+    let mut stats = BoardStats::default();
+    for list_id in walk::list_ids(data_dir, board_id)? {
+        for c in walk::cards(data_dir, board_id, &list_id)? {
+            if c.archived {
+                continue;
+            }
+            stats.cards += 1;
+            if let (Some(due), Some(today)) = (c.due_date.as_deref(), today) {
+                stats.overdue += usize::from(due < today);
+            }
+        }
+    }
+    Ok(stats)
 }
 
 pub fn list_archived_boards(data_dir: &Path) -> Result<Vec<Board>, AppError> {
@@ -119,7 +129,7 @@ pub fn list_archived_boards(data_dir: &Path) -> Result<Vec<Board>, AppError> {
 }
 
 fn scan_boards(data_dir: &Path, want_archived: bool) -> Result<Vec<Board>, AppError> {
-    Ok(crate::store::walk::board_files(data_dir)?
+    Ok(walk::board_files(data_dir)?
         .into_iter()
         .filter(|bf| bf.archived == want_archived)
         .map(Board::from)
@@ -127,9 +137,7 @@ fn scan_boards(data_dir: &Path, want_archived: bool) -> Result<Vec<Board>, AppEr
 }
 
 pub fn create_board(data_dir: &Path, title: &str) -> Result<Board, AppError> {
-    if title.trim().is_empty() {
-        return Err(AppError::BadRequest("board title must not be empty".into()));
-    }
+    check_non_empty(title, "board title")?;
     let id = uuid::Uuid::new_v4().to_string();
     let dir = board_dir(data_dir, &id);
     fs::create_dir_all(dir.join("lists"))?;
@@ -151,7 +159,7 @@ pub fn create_board(data_dir: &Path, title: &str) -> Result<Board, AppError> {
 }
 
 fn max_position(data_dir: &Path) -> Result<f64, AppError> {
-    Ok(crate::store::walk::board_files(data_dir)?
+    Ok(walk::board_files(data_dir)?
         .iter()
         .filter(|bf| !bf.archived)
         .map(|bf| bf.position)
@@ -164,15 +172,15 @@ pub fn reorder_boards(data_dir: &Path, ids: &[String]) -> Result<(), AppError> {
     let mut pos = 1.0f64;
     for id in ids {
         check_id(id)?;
-        let board_json = board_dir(data_dir, id).join("board.json");
-        if !board_json.exists() {
+        let path = board_json(data_dir, id);
+        if !path.exists() {
             continue;
         }
         // Skip a corrupt board.json rather than failing the whole reorder.
-        let mut bf: BoardFile = match read_json(&board_json) {
+        let mut bf: BoardFile = match read_json(&path) {
             Ok(bf) => bf,
             Err(e) => {
-                crate::store::io::warn_skip(data_dir, &board_json, "board", &e);
+                crate::store::io::warn_skip(data_dir, &path, "board", &e);
                 continue;
             }
         };
@@ -180,7 +188,7 @@ pub fn reorder_boards(data_dir: &Path, ids: &[String]) -> Result<(), AppError> {
             continue;
         }
         bf.position = pos;
-        write_json(&board_json, &bf)?;
+        write_json(&path, &bf)?;
         pos += 1.0;
     }
     Ok(())
@@ -190,19 +198,15 @@ pub fn get_board(data_dir: &Path, board_id: &str) -> Result<BoardDetail, AppErro
     let bf = read_board_file(data_dir, board_id)?;
 
     let mut lists_with_cards = Vec::new();
-    for list in crate::store::walk::lists(data_dir, board_id)? {
-        let mut cards: Vec<Card> = crate::store::walk::cards(data_dir, board_id, &list.id)?
+    for list in walk::lists(data_dir, board_id)? {
+        let mut cards: Vec<Card> = walk::cards(data_dir, board_id, &list.id)?
             .into_iter()
             .filter(|c| !c.archived)
             .collect();
         for c in &mut cards {
             c.attachments = crate::store::attachments::load_attachments(data_dir, board_id, &c.id);
         }
-        cards.sort_by(|a, b| {
-            a.position
-                .partial_cmp(&b.position)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        cards.sort_by(|a, b| cmp_position(a.position, b.position));
         lists_with_cards.push(ListWithCards {
             id: list.id,
             board_id: list.board_id,
@@ -213,11 +217,7 @@ pub fn get_board(data_dir: &Path, board_id: &str) -> Result<BoardDetail, AppErro
             cards,
         });
     }
-    lists_with_cards.sort_by(|a, b| {
-        a.position
-            .partial_cmp(&b.position)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    lists_with_cards.sort_by(|a, b| cmp_position(a.position, b.position));
 
     Ok(BoardDetail {
         id: bf.id,
@@ -240,31 +240,17 @@ pub fn update_board(
 ) -> Result<Board, AppError> {
     let mut bf = read_board_file(data_dir, board_id)?;
     if let Some(t) = title {
-        if t.trim().is_empty() {
-            return Err(AppError::BadRequest("board title must not be empty".into()));
-        }
+        check_non_empty(t, "board title")?;
         bf.title = t.to_string();
     }
     if let Some(c) = color {
-        match c {
-            Some(hex) => {
-                if !is_valid_hex_color(hex) {
-                    return Err(AppError::BadRequest(
-                        "color must be in #RRGGBB format".into(),
-                    ));
-                }
-                bf.color = Some(hex.to_string());
-            }
-            None => bf.color = None,
+        if let Some(hex) = c {
+            check_hex_color(hex)?;
         }
+        bf.color = c.map(str::to_string);
     }
     if let Some(a) = archived {
-        if a && !bf.archived {
-            bf.archived_at = Some(now_timestamp());
-        } else if !a {
-            bf.archived_at = None;
-        }
-        bf.archived = a;
+        set_archived(&mut bf.archived, &mut bf.archived_at, a);
     }
     if let Some(m) = mode {
         bf.mode = m;

@@ -23,6 +23,18 @@ interface Props {
 
 export type SideKey = "focus" | "move" | "moveList";
 
+type MoveKey = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End";
+const isMoveKey = (key: string): key is MoveKey =>
+  key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight" || key === "Home" || key === "End";
+
+const cardsIn = (list: Element | null) => Array.from(list?.querySelectorAll<HTMLElement>(".card") ?? []);
+const cardPosition = (card: HTMLElement) => parseFloat(card.dataset.cardPosition || "0");
+/// The list column beside `list`, if there is one.
+const adjacentList = (list: HTMLElement | null, key: "ArrowLeft" | "ArrowRight") => {
+  const adj = key === "ArrowRight" ? list?.nextElementSibling : list?.previousElementSibling;
+  return adj?.classList.contains("list") ? (adj as HTMLElement) : null;
+};
+
 export function renderTitle(title: string): string {
   return title
     .replace(/&/g, "&amp;")
@@ -45,6 +57,82 @@ export default function Card(props: Props) {
   const handleDragEnd = (e: DragEvent) => {
     (e.target as HTMLElement).classList.remove("dragging");
     document.querySelectorAll(".drop-placeholder").forEach((el) => el.remove());
+  };
+
+  /// Shift+Alt+←/→: the card's list one step left/right (focus stays on the card).
+  const moveList = (list: HTMLElement, key: "ArrowLeft" | "ArrowRight") => {
+    const container = list.parentElement;
+    if (!container) return;
+    const lists = Array.from(container.querySelectorAll<HTMLElement>(".list"));
+    const idx = lists.indexOf(list);
+    if (key === "ArrowLeft" && idx <= 0) return;
+    if (key === "ArrowRight" && idx >= lists.length - 1) return;
+    const otherPositions = lists
+      .filter((_, i) => i !== idx)
+      .map((l) => parseFloat(l.dataset.listPosition || "0"));
+    const insertAt = key === "ArrowLeft" ? idx - 1 : idx + 1;
+    props.onMoveList(list.dataset.listId!, listDropPosition(otherPositions, insertAt));
+  };
+
+  /// Shift+arrow/Home/End: the card up/down (wrapping), to a neighbouring list, or to an end.
+  const moveCard = (el: HTMLElement, list: HTMLElement | null, key: MoveKey) => {
+    const cards = cardsIn(list);
+    const idx = cards.indexOf(el);
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      if (idx < 0 || cards.length < 2) return;
+      const pos = (c: HTMLElement | undefined) => (c ? cardPosition(c) : undefined);
+      let newPos: number;
+      if (key === "ArrowDown") {
+        // Wraps: from the bottom, to the top of the list.
+        newPos =
+          idx === cards.length - 1
+            ? moveToTop(pos(cards[0])!)
+            : withinListMoveDown(pos(cards[idx + 1])!, pos(cards[idx + 2]));
+      } else {
+        newPos =
+          idx === 0
+            ? moveToBottom(pos(cards[cards.length - 1])!)
+            : withinListMoveUp(pos(cards[idx - 1])!, pos(cards[idx - 2]));
+      }
+      props.onMove(props.card.id, props.card.list_id, newPos);
+    } else if (key === "ArrowRight" || key === "ArrowLeft") {
+      const adjList = adjacentList(list, key);
+      if (!adjList) return;
+      const targetListId = adjList.dataset.listId!;
+      // Collapsed: no cards on screen, to the end.
+      if (adjList.classList.contains("list--collapsed")) {
+        props.onMove(props.card.id, targetListId, parseFloat(adjList.dataset.maxPosition || "0") + 1);
+        return;
+      }
+      props.onMove(props.card.id, targetListId, crossListInsertPosition(cardsIn(adjList).map(cardPosition), idx));
+    } else {
+      const target = key === "Home" ? cards[0] : cards[cards.length - 1];
+      if (!target || target === el) return; // already at the edge
+      const targetPos = cardPosition(target);
+      const newPos = key === "Home" ? moveToTop(targetPos) : moveToBottom(targetPos);
+      props.onMove(props.card.id, props.card.list_id, newPos);
+    }
+  };
+
+  /// Plain arrow/Home/End: focus another card of the list (↑↓ wrap), or the neighbouring list.
+  const navigate = (el: HTMLElement, list: HTMLElement | null, key: MoveKey) => {
+    const cards = cardsIn(list);
+    if (key === "ArrowRight" || key === "ArrowLeft") {
+      const adjList = adjacentList(list, key);
+      if (!adjList) return;
+      const idx = cards.indexOf(el);
+      focusAdjacentList(adjList, idx >= 0 ? idx : null);
+      return;
+    }
+    resetPreferredRow();
+    if (key === "Home") cards[0]?.focus();
+    else if (key === "End") cards[cards.length - 1]?.focus();
+    else {
+      const idx = cards.indexOf(el);
+      if (idx < 0) return;
+      const step = key === "ArrowDown" ? 1 : -1;
+      cards[(idx + step + cards.length) % cards.length].focus();
+    }
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -80,123 +168,24 @@ export default function Card(props: Props) {
       return;
     }
 
-    // Shift+Alt+Left/Right: reorder list itself (preserve focus on the same card).
-    if (e.shiftKey && e.altKey && (key === "ArrowLeft" || key === "ArrowRight")) {
+    if (isListMove) {
       e.preventDefault();
       e.stopPropagation();
-      if (!currentList) return;
-      const container = currentList.parentElement;
-      if (!container) return;
-      const lists = Array.from(container.querySelectorAll<HTMLElement>(".list"));
-      const idx = lists.indexOf(currentList);
-      if (key === "ArrowLeft" && idx <= 0) return;
-      if (key === "ArrowRight" && idx >= lists.length - 1) return;
-      const otherPositions = lists
-        .filter((_, i) => i !== idx)
-        .map((l) => parseFloat(l.dataset.listPosition || "0"));
-      const insertAt = key === "ArrowLeft" ? idx - 1 : idx + 1;
-      const newPos = listDropPosition(otherPositions, insertAt);
-      props.onMoveList(currentList.dataset.listId!, newPos);
+      if (currentList) moveList(currentList, key);
       return;
     }
 
+    if (!isMoveKey(key)) return;
+    e.preventDefault();
     if (e.shiftKey) {
-      // Move card
-      if (key === "ArrowDown" || key === "ArrowUp") {
-        e.preventDefault();
-        const cards = Array.from(
-          currentList?.querySelectorAll<HTMLElement>(".card") ?? [],
-        );
-        const idx = cards.indexOf(el);
-        if (idx < 0 || cards.length < 2) return;
-        const pos = (c: HTMLElement | undefined) =>
-          c ? parseFloat(c.dataset.cardPosition || "0") : undefined;
-        let newPos: number;
-        if (key === "ArrowDown") {
-          // Wraps: from the bottom, to the top of the list.
-          newPos =
-            idx === cards.length - 1
-              ? moveToTop(pos(cards[0])!)
-              : withinListMoveDown(pos(cards[idx + 1])!, pos(cards[idx + 2]));
-        } else {
-          newPos =
-            idx === 0
-              ? moveToBottom(pos(cards[cards.length - 1])!)
-              : withinListMoveUp(pos(cards[idx - 1])!, pos(cards[idx - 2]));
-        }
-        props.onMove(props.card.id, props.card.list_id, newPos);
-        return;
-      }
-      if (key === "ArrowRight" || key === "ArrowLeft") {
-        e.preventDefault();
-        const adjList = (key === "ArrowRight"
-          ? currentList?.nextElementSibling
-          : currentList?.previousElementSibling) as HTMLElement | null;
-        if (!adjList?.classList.contains("list")) return;
-        const targetListId = adjList.dataset.listId!;
-        // Collapsed: no cards on screen, to the end.
-        if (adjList.classList.contains("list--collapsed")) {
-          props.onMove(props.card.id, targetListId, parseFloat(adjList.dataset.maxPosition || "0") + 1);
-          return;
-        }
-        const curCards = Array.from(currentList!.querySelectorAll<HTMLElement>(".card"));
-        const curIdx = curCards.indexOf(el);
-        const adjPositions = Array.from(adjList.querySelectorAll<HTMLElement>(".card"))
-          .map((c) => parseFloat(c.dataset.cardPosition || "0"));
-        props.onMove(props.card.id, targetListId, crossListInsertPosition(adjPositions, curIdx));
-        return;
-      }
-      if (key === "Home" || key === "End") {
-        e.preventDefault();
-        if (!currentList) return;
-        const cards = Array.from(currentList.querySelectorAll<HTMLElement>(".card"));
-        const target = key === "Home" ? cards[0] : cards[cards.length - 1];
-        if (!target || target === el) return; // already at the edge
-        const targetPos = parseFloat(target.dataset.cardPosition || "0");
-        const newPos = key === "Home" ? moveToTop(targetPos) : moveToBottom(targetPos);
-        props.onMove(props.card.id, props.card.list_id, newPos);
-        return;
-      }
+      moveCard(el, currentList, key);
+      return;
     }
-
-    // Navigation (no shift)
-    if (key === "Home") {
-      e.preventDefault();
-      e.stopPropagation();
-      resetPreferredRow();
-      const cards = currentList?.querySelectorAll<HTMLElement>(".card");
-      cards?.[0]?.focus();
-    } else if (key === "End") {
-      e.preventDefault();
-      e.stopPropagation();
-      resetPreferredRow();
-      const cards = currentList?.querySelectorAll<HTMLElement>(".card");
-      cards?.[cards.length - 1]?.focus();
-    } else if (key === "ArrowDown" || key === "ArrowUp") {
-      e.preventDefault();
-      e.stopPropagation();
-      resetPreferredRow();
-      // Wraps around the list's cards.
-      const cards = Array.from(currentList?.querySelectorAll<HTMLElement>(".card") ?? []);
-      const idx = cards.indexOf(el);
-      if (idx < 0) return;
-      const step = key === "ArrowDown" ? 1 : -1;
-      cards[(idx + step + cards.length) % cards.length].focus();
-    } else if (key === "ArrowRight" || key === "ArrowLeft") {
-      e.preventDefault();
-      // stopPropagation: prevent doc-level navigateArrow from running after
-      // we focus an add-trigger on an empty adjacent list, which would skip
-      // ahead to the next list.
-      e.stopPropagation();
-      const adjList = (key === "ArrowRight"
-        ? currentList?.nextElementSibling
-        : currentList?.previousElementSibling) as HTMLElement | null;
-      if (adjList?.classList.contains("list")) {
-        const curCards = Array.from(currentList!.querySelectorAll<HTMLElement>(".card"));
-        const curIdx = curCards.indexOf(el);
-        focusAdjacentList(adjList, curIdx >= 0 ? curIdx : null);
-      }
-    }
+    // stopPropagation: on ←/→ it keeps the doc-level navigateArrow from running
+    // after we focus an add-trigger on an empty adjacent list, which would skip
+    // ahead to the next list.
+    e.stopPropagation();
+    navigate(el, currentList, key);
   };
 
   const cardLabels = () =>

@@ -6,9 +6,10 @@
 /// 2. Bottom (`+` row) and right (`+` column) edge strips (`popover="manual"`).
 /// 3. A `(0, 0)` corner transpose button inside matrices (`Decoration.widget`).
 
-import { Plugin } from "prosemirror-state";
+import { Plugin, type Command, type EditorState } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import { selectionCell } from "prosemirror-tables";
+import { button, el, keepEditorFocus } from "./editorDom";
 import { hidePopoverSafe, showPopoverSafe } from "./floatingPopup";
 import { onOverlayOpen } from "./overlayLayers";
 import { ICONS, svg } from "./tableIcons";
@@ -20,6 +21,7 @@ import {
   appendColumnRight,
   appendRowBottom,
   cellContext,
+  cellOffset,
   insertColumnLeft,
   insertColumnRight,
   insertRowAbove,
@@ -34,35 +36,31 @@ import {
   removeTable,
   transposeMatrix,
 } from "./tables";
-import type { Command, EditorState } from "prosemirror-state";
 
 interface BarItem {
   label: string;
   icon: string;
   group: number;
   danger?: boolean;
+  /// Shown only for a matrix.
+  matrixOnly?: boolean;
   active?: (state: EditorState) => boolean;
   command: Command;
 }
 
+/// Alignment of the active cell (matrix) or column (table); null for matrix headers.
 function activeAlign(state: EditorState): Align | null {
   const ctx = cellContext(state);
   if (!ctx) return null;
-  if (isMatrix(ctx.table)) {
-    if (ctx.row === 0 || ctx.col === 0) return null;
-    const cell = ctx.table.nodeAt(ctx.map.map[ctx.row * ctx.map.width + ctx.col]);
-    return (cell?.attrs.align as Align | null) ?? "left";
+  const { table, map, row, col } = ctx;
+  if (isMatrix(table)) {
+    if (row === 0 || col === 0) return null;
+    return (table.nodeAt(cellOffset(map, row, col))?.attrs.align as Align | null) ?? "left";
   }
-  const header = ctx.table.nodeAt(ctx.map.map[ctx.col]);
-  return (header?.attrs.align as Align | null) ?? "left";
+  return (table.nodeAt(cellOffset(map, 0, col))?.attrs.align as Align | null) ?? "left";
 }
 
-const alignActive = (target: Align) => (state: EditorState): boolean => {
-  const ctx = cellContext(state);
-  if (!ctx) return false;
-  if (isMatrix(ctx.table) && (ctx.row === 0 || ctx.col === 0)) return false;
-  return activeAlign(state) === target;
-};
+const alignActive = (target: Align) => (state: EditorState): boolean => activeAlign(state) === target;
 
 const BAR_ITEMS: BarItem[] = [
   { label: "Move row up", icon: ICONS.moveUp, group: 0, command: moveRowUp },
@@ -79,15 +77,15 @@ const BAR_ITEMS: BarItem[] = [
   { label: "Align center", icon: ICONS.alignCenter, group: 2, active: alignActive("center"), command: alignCenter },
   { label: "Align right", icon: ICONS.alignRight, group: 2, active: alignActive("right"), command: alignRight },
 
-  { label: "Transpose matrix", icon: ICONS.transpose, group: 3, command: transposeMatrix },
+  { label: "Transpose matrix", icon: ICONS.transpose, group: 3, matrixOnly: true, command: transposeMatrix },
 
   { label: "Delete row", icon: ICONS.deleteRow, group: 4, danger: true, command: removeRow },
   { label: "Delete column", icon: ICONS.deleteColumn, group: 4, danger: true, command: removeColumn },
   { label: "Delete table", icon: ICONS.deleteTable, group: 4, danger: true, command: removeTable },
 ];
 
-function findScrollContainer(el: HTMLElement): HTMLElement | null {
-  let cur = el.parentElement;
+function findScrollContainer(element: HTMLElement): HTMLElement | null {
+  let cur = element.parentElement;
   while (cur && cur !== document.body && cur !== document.documentElement) {
     const ov = getComputedStyle(cur).overflowY;
     if (ov === "auto" || ov === "scroll") return cur;
@@ -104,6 +102,8 @@ interface Bounds {
   right: number;
 }
 
+/// The viewport area the controls may use: the editor's scrollport, below the
+/// editor's menu bar.
 function visibleBounds(view: EditorView): Bounds {
   const margin = 8;
   let top = margin;
@@ -149,17 +149,137 @@ function activeCellElement(view: EditorView): HTMLElement | null {
   }
 }
 
-function makeEdgeButton(className: string, label: string, onClick: () => void): HTMLButtonElement {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = `table-edge-add ${className}`;
-  btn.setAttribute("popover", "manual");
+/// A focus-keeping icon button that runs `run` on click.
+function iconButton(className: string, label: string, icon: string, size: number, run: (e: MouseEvent) => void) {
+  const btn = button(className);
   btn.title = label;
   btn.setAttribute("aria-label", label);
-  btn.innerHTML = svg(ICONS.plus, 12);
-  btn.addEventListener("mousedown", (e) => e.preventDefault());
-  btn.addEventListener("click", onClick);
+  btn.innerHTML = svg(icon, size);
+  keepEditorFocus(btn);
+  btn.addEventListener("click", run);
   return btn;
+}
+
+function makeEdgeButton(className: string, label: string, onClick: () => void): HTMLButtonElement {
+  const btn = iconButton(`table-edge-add ${className}`, label, ICONS.plus, 12, onClick);
+  btn.setAttribute("popover", "manual");
+  return btn;
+}
+
+/// Transpose button in a matrix's `(0, 0)` corner.
+function cornerTransposeWidget(state: EditorState): DecorationSet {
+  const ctx = cellContext(state);
+  if (!ctx || !isMatrix(ctx.table) || !ctx.table.firstChild?.firstChild) return DecorationSet.empty;
+  // Inside `(0, 0)` cell's paragraph so `tr`/`td` structure stays intact;
+  // positioned `position: absolute` in CSS so row 0 height never changes.
+  const widgetPos = ctx.tablePos + 3;
+  return DecorationSet.create(state.doc, [
+    Decoration.widget(
+      widgetPos,
+      (view) => {
+        const btn = iconButton("matrix-transpose-btn", "Transpose matrix", ICONS.transpose, 14, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          transposeMatrix(view.state, view.dispatch);
+          view.focus();
+        });
+        btn.tabIndex = -1;
+        btn.contentEditable = "false";
+        return btn;
+      },
+      { side: -1, ignoreSelection: true },
+    ),
+  ]);
+}
+
+interface BarButton {
+  item: BarItem;
+  btn: HTMLButtonElement;
+}
+
+/// The toolbar with a divider between groups; `run` runs an item's command.
+function renderBar(run: (command: Command) => void): { bar: HTMLDivElement; buttons: BarButton[]; matrixOnly: HTMLElement[] } {
+  const bar = el("div", "table-bar");
+  bar.setAttribute("popover", "manual");
+  bar.setAttribute("role", "toolbar");
+  bar.setAttribute("aria-label", "Table actions");
+
+  const buttons: BarButton[] = [];
+  const matrixOnly: HTMLElement[] = [];
+  BAR_ITEMS.forEach((item, i) => {
+    if (i > 0 && item.group !== BAR_ITEMS[i - 1].group) {
+      const sep = el("span", "table-bar-sep");
+      sep.setAttribute("aria-hidden", "true");
+      bar.appendChild(sep);
+      if (item.matrixOnly) matrixOnly.push(sep);
+    }
+    const className = item.danger ? "table-bar-btn table-bar-btn--danger" : "table-bar-btn";
+    const btn = iconButton(className, item.label, item.icon, 15, () => run(item.command));
+    bar.appendChild(btn);
+    buttons.push({ item, btn });
+    if (item.matrixOnly) matrixOnly.push(btn);
+  });
+  return { bar, buttons, matrixOnly };
+}
+
+function updateButtons(view: EditorView, buttons: BarButton[]) {
+  for (const { item, btn } of buttons) {
+    btn.disabled = !item.command(view.state, undefined, view);
+    if (item.active) {
+      const on = item.active(view.state);
+      btn.classList.toggle("table-bar-btn--active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    }
+  }
+}
+
+/// Places the bar above the table, clamped to `[menubarBottom, tableRect.bottom
+/// - barHeight]` so it never overlaps the menubar, becomes sticky immediately
+/// at `menubarBottom` when scrolling down, and never jumps to the bottom of the
+/// table or active cell. Centred on the table, or on the active cell when the
+/// table is wider than the scrollport.
+function positionBar(bar: HTMLElement, tableRect: DOMRect, cellRect: DOMRect, bounds: Bounds) {
+  const barRect = bar.getBoundingClientRect();
+  const gap = 6;
+  const desiredTop = tableRect.top - barRect.height - gap;
+  const maxTop = tableRect.bottom - barRect.height;
+  const top = Math.min(maxTop, Math.max(bounds.menubarBottom, desiredTop));
+
+  const anchorCenter =
+    tableRect.width <= bounds.right - bounds.left
+      ? (tableRect.left + tableRect.right) / 2
+      : (cellRect.left + cellRect.right) / 2;
+  const left = Math.max(bounds.left, Math.min(anchorCenter - barRect.width / 2, bounds.right - barRect.width));
+
+  bar.style.top = `${Math.round(top)}px`;
+  bar.style.left = `${Math.round(left)}px`;
+}
+
+/// The `+` tabs straddle the table's bottom/right border (so they never cover
+/// the paragraph below) at the middle of its visible part; hidden when that
+/// border is scrolled out of view or the table is too small for them.
+function positionEdgeTabs(edgeRow: HTMLElement, edgeCol: HTMLElement, tableRect: DOMRect, bounds: Bounds) {
+  const rowCenterX = (Math.max(bounds.left, tableRect.left) + Math.min(bounds.right, tableRect.right)) / 2;
+  const rowTabTop = tableRect.bottom - 7;
+  if (rowTabTop >= bounds.top && rowTabTop + 14 <= bounds.bottom && tableRect.right - tableRect.left >= 40) {
+    showPopoverSafe(edgeRow);
+    edgeRow.style.top = `${Math.round(rowTabTop)}px`;
+    edgeRow.style.left = `${Math.round(rowCenterX - 18)}px`;
+    edgeRow.style.width = "36px";
+  } else {
+    hidePopoverSafe(edgeRow);
+  }
+
+  const colCenterY = (Math.max(bounds.top, tableRect.top) + Math.min(bounds.bottom, tableRect.bottom)) / 2;
+  const colTabLeft = tableRect.right - 7;
+  if (colTabLeft >= bounds.left && colTabLeft + 14 <= bounds.right && tableRect.bottom - tableRect.top >= 32) {
+    showPopoverSafe(edgeCol);
+    edgeCol.style.top = `${Math.round(colCenterY - 16)}px`;
+    edgeCol.style.left = `${Math.round(colTabLeft)}px`;
+    edgeCol.style.height = "32px";
+  } else {
+    hidePopoverSafe(edgeCol);
+  }
 }
 
 /// ProseMirror plugin providing the floating table toolbar, edge `+` strips,
@@ -167,204 +287,47 @@ function makeEdgeButton(className: string, label: string, onClick: () => void): 
 export function tableBarPlugin(): Plugin {
   return new Plugin({
     props: {
-      decorations(state) {
-        const ctx = cellContext(state);
-        if (!ctx || !isMatrix(ctx.table)) return DecorationSet.empty;
-        const firstRow = ctx.table.firstChild;
-        const corner = firstRow?.firstChild;
-        if (!corner) return DecorationSet.empty;
-        // Inside `(0, 0)` cell's paragraph so `tr`/`td` structure stays intact;
-        // positioned `position: absolute` in CSS so row 0 height never changes.
-        const widgetPos = ctx.tablePos + 3;
-        return DecorationSet.create(state.doc, [
-          Decoration.widget(
-            widgetPos,
-            (view) => {
-              const btn = document.createElement("button");
-              btn.type = "button";
-              btn.className = "matrix-transpose-btn";
-              btn.tabIndex = -1;
-              btn.contentEditable = "false";
-              btn.title = "Transpose matrix";
-              btn.setAttribute("aria-label", "Transpose matrix");
-              btn.innerHTML = svg(ICONS.transpose, 14);
-              btn.addEventListener("mousedown", (e) => e.preventDefault());
-              btn.addEventListener("click", (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                transposeMatrix(view.state, view.dispatch);
-                view.focus();
-              });
-              return btn;
-            },
-            { side: -1, ignoreSelection: true },
-          ),
-        ]);
-      },
+      decorations: cornerTransposeWidget,
     },
 
     view(editorView) {
       const container = editorView.dom.parentElement ?? document.body;
 
-      const bar = document.createElement("div");
-      bar.className = "table-bar";
-      bar.setAttribute("popover", "manual");
-      bar.setAttribute("role", "toolbar");
-      bar.setAttribute("aria-label", "Table actions");
-
-      const buttons: { item: BarItem; btn: HTMLButtonElement }[] = [];
-      let lastGroup = -1;
-      for (const item of BAR_ITEMS) {
-        if (lastGroup !== -1 && item.group !== lastGroup) {
-          const sep = document.createElement("span");
-          sep.className = "table-bar-sep";
-          sep.setAttribute("aria-hidden", "true");
-          bar.appendChild(sep);
-        }
-        lastGroup = item.group;
-
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "table-bar-btn";
-        if (item.danger) btn.classList.add("table-bar-btn--danger");
-        btn.title = item.label;
-        btn.setAttribute("aria-label", item.label);
-        btn.innerHTML = svg(item.icon, 15);
-        btn.addEventListener("mousedown", (e) => e.preventDefault());
-        btn.addEventListener("click", () => {
-          item.command(editorView.state, editorView.dispatch, editorView);
-          editorView.focus();
-          sync();
-        });
-        bar.appendChild(btn);
-        buttons.push({ item, btn });
-      }
-
-      const edgeRow = makeEdgeButton("table-edge-add--row", "Add row at bottom", () => {
-        appendRowBottom(editorView.state, editorView.dispatch);
+      // Every action keeps the bar open and in step with the new state.
+      const run = (command: Command) => {
+        command(editorView.state, editorView.dispatch, editorView);
         editorView.focus();
         sync();
-      });
-      const edgeCol = makeEdgeButton("table-edge-add--col", "Add column at right", () => {
-        appendColumnRight(editorView.state, editorView.dispatch);
-        editorView.focus();
-        sync();
-      });
-
-      const hideAll = () => {
-        hidePopoverSafe(bar);
-        hidePopoverSafe(edgeRow);
-        hidePopoverSafe(edgeCol);
       };
+      const { bar, buttons, matrixOnly } = renderBar(run);
+      const edgeRow = makeEdgeButton("table-edge-add--row", "Add row at bottom", () => run(appendRowBottom));
+      const edgeCol = makeEdgeButton("table-edge-add--col", "Add column at right", () => run(appendColumnRight));
+      const popovers: HTMLElement[] = [bar, edgeRow, edgeCol];
+
+      const hideAll = () => popovers.forEach(hidePopoverSafe);
 
       const sync = () => {
-        if (!editorView.dom.isConnected) {
-          hideAll();
-          return;
-        }
-        const ctx = cellContext(editorView.state);
-        if (!ctx || !editorView.hasFocus()) {
-          hideAll();
-          return;
-        }
-
-        const tableEl = activeTableElement(editorView, ctx.tablePos);
-        const cellEl = activeCellElement(editorView);
-        if (!tableEl || !cellEl) {
-          hideAll();
-          return;
-        }
+        const ctx = editorView.dom.isConnected && editorView.hasFocus() ? cellContext(editorView.state) : null;
+        const tableEl = ctx && activeTableElement(editorView, ctx.tablePos);
+        const cellEl = ctx && activeCellElement(editorView);
+        if (!ctx || !tableEl || !cellEl) return hideAll();
 
         const bounds = visibleBounds(editorView);
         const tableRect = tableEl.getBoundingClientRect();
-        const cellRect = cellEl.getBoundingClientRect();
-
-        if (
-          tableRect.width === 0 ||
-          tableRect.bottom <= bounds.top ||
-          tableRect.top >= bounds.bottom
-        ) {
-          hideAll();
-          return;
+        if (tableRect.width === 0 || tableRect.bottom <= bounds.top || tableRect.top >= bounds.bottom) {
+          return hideAll();
         }
 
         const matrix = isMatrix(ctx.table);
-        for (const { item, btn } of buttons) {
-          if (item.group === 3) {
-            btn.hidden = !matrix;
-          }
-          const enabled = item.command(editorView.state, undefined, editorView);
-          btn.disabled = !enabled;
-          if (item.active) {
-            const on = item.active(editorView.state);
-            btn.classList.toggle("table-bar-btn--active", on);
-            btn.setAttribute("aria-pressed", String(on));
-          }
+        for (const node of matrixOnly) node.hidden = !matrix;
+        updateButtons(editorView, buttons);
+
+        for (const popover of popovers) {
+          if (popover.parentElement !== container) container.appendChild(popover);
         }
-
-        // Update separator visibility around the matrix-only Transpose group.
-        const seps = bar.querySelectorAll<HTMLElement>(".table-bar-sep");
-        if (seps[2]) seps[2].hidden = !matrix;
-
-        if (bar.parentElement !== container) container.appendChild(bar);
-        if (edgeRow.parentElement !== container) container.appendChild(edgeRow);
-        if (edgeCol.parentElement !== container) container.appendChild(edgeCol);
-
         showPopoverSafe(bar);
-        const barRect = bar.getBoundingClientRect();
-        const gap = 6;
-
-        // Position monotonically above the table, clamped to `[menubarBottom,
-        // tableRect.bottom - barHeight]` so it never overlaps the menubar,
-        // becomes sticky immediately at `menubarBottom` when scrolling down,
-        // and never jumps to the bottom of the table or active cell.
-        const desiredTop = tableRect.top - barRect.height - gap;
-        const maxTop = tableRect.bottom - barRect.height;
-        const top = Math.min(maxTop, Math.max(bounds.menubarBottom, desiredTop));
-
-        const anchorCenter =
-          tableRect.width <= bounds.right - bounds.left
-            ? (tableRect.left + tableRect.right) / 2
-            : (cellRect.left + cellRect.right) / 2;
-        const left = Math.max(
-          bounds.left,
-          Math.min(anchorCenter - barRect.width / 2, bounds.right - barRect.width),
-        );
-
-        bar.style.top = `${Math.round(top)}px`;
-        bar.style.left = `${Math.round(left)}px`;
-
-        // Bottom `+` row tab (straddles the bottom border so it never covers the paragraph below)
-        const rowCenterX = (Math.max(bounds.left, tableRect.left) + Math.min(bounds.right, tableRect.right)) / 2;
-        const rowTabTop = tableRect.bottom - 7;
-        if (
-          rowTabTop >= bounds.top &&
-          rowTabTop + 14 <= bounds.bottom &&
-          tableRect.right - tableRect.left >= 40
-        ) {
-          showPopoverSafe(edgeRow);
-          edgeRow.style.top = `${Math.round(rowTabTop)}px`;
-          edgeRow.style.left = `${Math.round(rowCenterX - 18)}px`;
-          edgeRow.style.width = "36px";
-        } else {
-          hidePopoverSafe(edgeRow);
-        }
-
-        // Right `+` column tab (straddles the right border)
-        const colCenterY = (Math.max(bounds.top, tableRect.top) + Math.min(bounds.bottom, tableRect.bottom)) / 2;
-        const colTabLeft = tableRect.right - 7;
-        if (
-          colTabLeft >= bounds.left &&
-          colTabLeft + 14 <= bounds.right &&
-          tableRect.bottom - tableRect.top >= 32
-        ) {
-          showPopoverSafe(edgeCol);
-          edgeCol.style.top = `${Math.round(colCenterY - 16)}px`;
-          edgeCol.style.left = `${Math.round(colTabLeft)}px`;
-          edgeCol.style.height = "32px";
-        } else {
-          hidePopoverSafe(edgeCol);
-        }
+        positionBar(bar, tableRect, cellEl.getBoundingClientRect(), bounds);
+        positionEdgeTabs(edgeRow, edgeCol, tableRect, bounds);
       };
 
       const onBlur = () => {
@@ -374,9 +337,7 @@ export function tableBarPlugin(): Plugin {
       };
 
       const releaseOverlay = onOverlayOpen((overlayEl) => {
-        if (overlayEl !== bar && overlayEl !== edgeRow && overlayEl !== edgeCol) {
-          hideAll();
-        }
+        if (!popovers.includes(overlayEl)) hideAll();
       });
 
       let rafId = 0;
@@ -405,9 +366,7 @@ export function tableBarPlugin(): Plugin {
           window.removeEventListener("resize", onScroll);
           window.removeEventListener("scroll", onScroll, true);
           hideAll();
-          bar.remove();
-          edgeRow.remove();
-          edgeCol.remove();
+          popovers.forEach((popover) => popover.remove());
         },
       };
     },

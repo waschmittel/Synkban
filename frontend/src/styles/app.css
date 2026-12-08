@@ -1429,7 +1429,7 @@ html.electron .app-header .board-color-dropdown {
   box-shadow: var(--shadow-sm);
   z-index: 50;
   /* Enough boards and the pill grows past both window edges, putting the end
-     dots out of reach. Cap it at the viewport and scroll instead; Board.tsx
+     dots out of reach. Cap it at the viewport and scroll instead; BoardDock.tsx
      keeps the active dot in view. The bar itself is hidden — it would eat half
      the pill's height — so the dock scrolls by wheel/trackpad. */
   max-width: calc(100% - 28px);

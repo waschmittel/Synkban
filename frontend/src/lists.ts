@@ -1,35 +1,21 @@
 /// List helpers for the description editor: detecting the innermost enclosing
 /// list and converting between bullet and ordered lists.
 
-import type { Node as PmNode, NodeType } from "prosemirror-model";
+import type { NodeType } from "prosemirror-model";
 import type { Command, EditorState } from "prosemirror-state";
 import { wrapInList } from "prosemirror-schema-list";
+import { enclosingNode, type FoundNode } from "./pmHelpers";
 import { schema } from "./schema";
 
 const bulletListType = schema.nodes.bullet_list;
 const orderedListType = schema.nodes.ordered_list;
 
-export interface EnclosingList {
-  node: PmNode;
-  pos: number;
-  depth: number;
-}
+export type EnclosingList = FoundNode;
 
 /// Returns the innermost `bullet_list` or `ordered_list` enclosing the entire
 /// selection, or `null` if the selection is outside a list or spans across lists.
 export function enclosingList(state: EditorState): EnclosingList | null {
-  const { $from, $to } = state.selection;
-  const maxDepth = Math.min($from.depth, $to.depth);
-  for (let d = maxDepth; d > 0; d--) {
-    const node = $from.node(d);
-    if (
-      (node.type === bulletListType || node.type === orderedListType) &&
-      $from.before(d) === $to.before(d)
-    ) {
-      return { node, pos: $from.before(d), depth: d };
-    }
-  }
-  return null;
+  return enclosingNode(state, (node) => node.type === bulletListType || node.type === orderedListType);
 }
 
 /// Converts the innermost enclosing list to `targetType` (`bullet_list` or
@@ -75,3 +61,6 @@ export function setListType(targetType: NodeType): Command {
     return wrap(state, dispatch, view);
   };
 }
+
+export const toBulletList: Command = setListType(bulletListType);
+export const toOrderedList: Command = setListType(orderedListType);

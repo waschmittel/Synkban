@@ -5,7 +5,7 @@
 /// all applies edits in reverse document order inside a single transaction so
 /// one Undo reverts the whole batch.
 
-import { Plugin, PluginKey, TextSelection, type EditorState } from "prosemirror-state";
+import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import type { Node as PmNode } from "prosemirror-model";
 
@@ -27,6 +27,9 @@ export interface SearchState {
 }
 
 export const MAX_SEARCH_MATCHES = 10_000;
+
+/// Stands in for inline atoms (images, footnote refs) in searched text.
+const OBJECT_REPLACEMENT = "\uFFFC";
 
 export const EMPTY_SEARCH_STATE: SearchState = {
   open: false,
@@ -91,7 +94,7 @@ export function findMatches(doc: PmNode, re: RegExp): SearchMatch[] {
         positions.push(childPos);
       } else {
         // Inline atom (e.g. image): acts as a barrier so matches never bridge it.
-        text += "\uFFFC";
+        text += OBJECT_REPLACEMENT;
         positions.push(childPos);
       }
     });
@@ -144,100 +147,80 @@ function firstMatchAtOrAfter(matches: SearchMatch[], pos: number): number {
   return idx === -1 ? 0 : idx;
 }
 
+type SearchOptions = Pick<SearchState, "replaceOpen" | "query" | "caseSensitive" | "regex">;
+
+/// The options `action` asks for, the current ones where it says nothing.
+function requestedOptions(prev: SearchState, action: SearchAction | undefined): SearchOptions {
+  const patch: Partial<SearchOptions> =
+    action?.type === "open"
+      ? { replaceOpen: action.replaceOpen, query: action.query }
+      : action?.type === "update"
+        ? action
+        : {};
+  return {
+    replaceOpen: patch.replaceOpen ?? prev.replaceOpen,
+    query: patch.query ?? prev.query,
+    caseSensitive: patch.caseSensitive ?? prev.caseSensitive,
+    regex: patch.regex ?? prev.regex,
+  };
+}
+
+const sameQuery = (a: SearchOptions, b: SearchOptions) =>
+  a.query === b.query && a.caseSensitive === b.caseSensitive && a.regex === b.regex;
+
+function closed(prev: SearchState): SearchState {
+  return { ...prev, open: false, matches: [], activeIndex: -1, regexError: null, decorations: DecorationSet.empty };
+}
+
+function stepped(prev: SearchState, delta: 1 | -1, doc: PmNode): SearchState {
+  const n = prev.matches.length;
+  if (!n) return prev;
+  const activeIndex = (prev.activeIndex + delta + n) % n;
+  return { ...prev, activeIndex, decorations: buildDecorations(doc, prev.matches, activeIndex) };
+}
+
+function nextSearchState(tr: Transaction, prev: SearchState, doc: PmNode): SearchState {
+  const action = tr.getMeta(searchPluginKey) as SearchAction | undefined;
+  if (!action && !tr.docChanged) return prev;
+  if (action?.type === "close") return closed(prev);
+  if (action?.type !== "open" && !prev.open) return prev;
+
+  // Stepping does not need to re-scan the document.
+  if (action?.type === "step" && !tr.docChanged) return stepped(prev, action.delta, doc);
+
+  const next = requestedOptions(prev, action);
+  // Toggling only the replace row doesn't need to re-scan the document.
+  if (action?.type === "update" && !tr.docChanged && sameQuery(next, prev)) {
+    return next.replaceOpen === prev.replaceOpen ? prev : { ...prev, replaceOpen: next.replaceOpen };
+  }
+
+  const { re, error } = compileSearchRegex(next.query, next.caseSensitive, next.regex);
+  const matches = re ? findMatches(doc, re) : [];
+  // A new search (or replace) starts at the caret; an edit keeps the active
+  // match where it was.
+  const restart = action !== undefined && action.type !== "step";
+  const activeIndex = !matches.length
+    ? -1
+    : restart
+      ? firstMatchAtOrAfter(matches, tr.selection.from)
+      : Math.min(Math.max(prev.activeIndex, 0), matches.length - 1);
+
+  return {
+    ...next,
+    open: true,
+    matches,
+    activeIndex,
+    regexError: error,
+    decorations: buildDecorations(doc, matches, activeIndex),
+  };
+}
+
 export function editorSearchPlugin(onStateChange?: (state: SearchState) => void): Plugin<SearchState> {
   return new Plugin<SearchState>({
     key: searchPluginKey,
     state: {
       init: () => EMPTY_SEARCH_STATE,
-      apply(tr, prev, _oldState, newState) {
-        const action = tr.getMeta(searchPluginKey) as SearchAction | undefined;
-        if (!action && !tr.docChanged) return prev;
-
-        if (action?.type === "close") {
-          return {
-            ...prev,
-            open: false,
-            matches: [],
-            activeIndex: -1,
-            regexError: null,
-            decorations: DecorationSet.empty,
-          };
-        }
-
-        const nextOpen = action?.type === "open" ? true : prev.open;
-        if (!nextOpen) return prev;
-
-        const nextReplaceOpen =
-          action?.type === "open"
-            ? (action.replaceOpen ?? prev.replaceOpen)
-            : action?.type === "update" && action.replaceOpen !== undefined
-              ? action.replaceOpen
-              : prev.replaceOpen;
-
-        const nextQuery =
-          action?.type === "open" && action.query !== undefined
-            ? action.query
-            : action?.type === "update" && action.query !== undefined
-              ? action.query
-              : prev.query;
-
-        const nextCase =
-          action?.type === "update" && action.caseSensitive !== undefined
-            ? action.caseSensitive
-            : prev.caseSensitive;
-
-        const nextRegex =
-          action?.type === "update" && action.regex !== undefined ? action.regex : prev.regex;
-
-        // Stepping does not need to re-scan the document.
-        if (action?.type === "step" && !tr.docChanged) {
-          if (!prev.matches.length) return prev;
-          const activeIndex =
-            (prev.activeIndex + action.delta + prev.matches.length) % prev.matches.length;
-          return {
-            ...prev,
-            activeIndex,
-            decorations: buildDecorations(newState.doc, prev.matches, activeIndex),
-          };
-        }
-
-        // Toggling only the replace row doesn't need to re-scan the document.
-        if (
-          action?.type === "update" &&
-          !tr.docChanged &&
-          nextQuery === prev.query &&
-          nextCase === prev.caseSensitive &&
-          nextRegex === prev.regex
-        ) {
-          return nextReplaceOpen === prev.replaceOpen
-            ? prev
-            : { ...prev, replaceOpen: nextReplaceOpen };
-        }
-
-        const { re, error } = compileSearchRegex(nextQuery, nextCase, nextRegex);
-        const matches = re ? findMatches(newState.doc, re) : [];
-
-        let activeIndex = -1;
-        if (matches.length > 0) {
-          if (action?.type === "afterReplace" || action?.type === "open" || action?.type === "update") {
-            activeIndex = firstMatchAtOrAfter(matches, tr.selection.from);
-          } else {
-            activeIndex = Math.min(Math.max(prev.activeIndex, 0), matches.length - 1);
-          }
-        }
-
-        return {
-          open: true,
-          replaceOpen: nextReplaceOpen,
-          query: nextQuery,
-          caseSensitive: nextCase,
-          regex: nextRegex,
-          matches,
-          activeIndex,
-          regexError: error,
-          decorations: buildDecorations(newState.doc, matches, activeIndex),
-        };
-      },
+      apply: (tr, prev, _oldState, newState) => nextSearchState(tr, prev, newState.doc),
     },
     props: {
       decorations(state) {
@@ -265,8 +248,8 @@ export function getSearchState(state: EditorState): SearchState {
 function selectedSingleLineText(state: EditorState): string | undefined {
   const { from, to, empty } = state.selection;
   if (empty || to - from > 200) return undefined;
-  const text = state.doc.textBetween(from, to, "\n", "\uFFFC");
-  if (!text || text.includes("\n") || text.includes("\uFFFC")) return undefined;
+  const text = state.doc.textBetween(from, to, "\n", OBJECT_REPLACEMENT);
+  if (!text || text.includes("\n") || text.includes(OBJECT_REPLACEMENT)) return undefined;
   return text;
 }
 
@@ -321,14 +304,19 @@ export function stepSearch(view: EditorView, delta: 1 | -1) {
   scrollActiveMatchIntoView(view);
 }
 
+/// The text replacing `match`, with capture groups expanded in regex mode.
+function replacementFor(doc: PmNode, s: SearchState, match: SearchMatch, replacement: string): string {
+  const matchedText = doc.textBetween(match.from, match.to, "\n", OBJECT_REPLACEMENT);
+  return computeReplacement(matchedText, s.query, replacement, s.caseSensitive, s.regex);
+}
+
 export function replaceActive(view: EditorView, replacement: string): boolean {
   const s = getSearchState(view.state);
   if (!s.open || s.regexError || s.activeIndex < 0) return false;
   const match = s.matches[s.activeIndex];
   if (!match) return false;
 
-  const matchedText = view.state.doc.textBetween(match.from, match.to, "\n", "\uFFFC");
-  const repText = computeReplacement(matchedText, s.query, replacement, s.caseSensitive, s.regex);
+  const repText = replacementFor(view.state.doc, s, match, replacement);
   const tr = view.state.tr
     .insertText(repText, match.from, match.to)
     .setMeta(searchPluginKey, { type: "afterReplace" } satisfies SearchAction);
@@ -343,13 +331,9 @@ export function replaceAllMatches(view: EditorView, replacement: string): number
   if (!s.open || s.regexError || !s.matches.length) return 0;
 
   const tr = view.state.tr;
-  const count = s.matches.length;
-  for (let i = count - 1; i >= 0; i--) {
-    const m = s.matches[i];
-    const matchedText = view.state.doc.textBetween(m.from, m.to, "\n", "\uFFFC");
-    const repText = computeReplacement(matchedText, s.query, replacement, s.caseSensitive, s.regex);
-    tr.insertText(repText, m.from, m.to);
+  for (const m of [...s.matches].reverse()) {
+    tr.insertText(replacementFor(view.state.doc, s, m, replacement), m.from, m.to);
   }
   view.dispatch(tr.scrollIntoView());
-  return count;
+  return s.matches.length;
 }

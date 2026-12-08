@@ -18,21 +18,27 @@ pub enum CardLocation {
     Orphaned { board_id: String },
 }
 
+impl CardLocation {
+    pub fn board_id(&self) -> &str {
+        match self {
+            Self::InList { board_id, .. } | Self::Orphaned { board_id } => board_id,
+        }
+    }
+
+    /// The card's JSON file at this location.
+    pub fn card_path(&self, data_dir: &Path, card_id: &str) -> PathBuf {
+        let dir = match self {
+            Self::InList { board_id, list_id } => cards_dir(data_dir, board_id, list_id),
+            Self::Orphaned { board_id } => archived_cards_dir(data_dir, board_id),
+        };
+        dir.join(format!("{card_id}.json"))
+    }
+}
+
 static INDEX: OnceLock<RwLock<HashMap<String, CardLocation>>> = OnceLock::new();
 
 fn index() -> &'static RwLock<HashMap<String, CardLocation>> {
     INDEX.get_or_init(|| RwLock::new(HashMap::new()))
-}
-
-fn card_path(data_dir: &Path, card_id: &str, loc: &CardLocation) -> PathBuf {
-    match loc {
-        CardLocation::InList { board_id, list_id } => {
-            cards_dir(data_dir, board_id, list_id).join(format!("{card_id}.json"))
-        }
-        CardLocation::Orphaned { board_id } => {
-            archived_cards_dir(data_dir, board_id).join(format!("{card_id}.json"))
-        }
-    }
 }
 
 /// Cached lookup. Verifies the cached path still exists before returning it
@@ -41,7 +47,7 @@ pub fn locate(data_dir: &Path, card_id: &str) -> Result<CardLocation, AppError> 
     check_id(card_id)?;
     if let Ok(guard) = index().read() {
         if let Some(loc) = guard.get(card_id) {
-            if card_path(data_dir, card_id, loc).exists() {
+            if loc.card_path(data_dir, card_id).exists() {
                 return Ok(loc.clone());
             }
         }
@@ -82,15 +88,17 @@ pub fn forget(card_id: &str) {
 fn scan(data_dir: &Path, card_id: &str) -> Result<CardLocation, AppError> {
     for board_id in crate::store::walk::board_ids(data_dir)? {
         for list_id in crate::store::walk::list_ids(data_dir, &board_id)? {
-            let card_path =
-                cards_dir(data_dir, &board_id, &list_id).join(format!("{card_id}.json"));
-            if card_path.exists() {
-                return Ok(CardLocation::InList { board_id, list_id });
+            let loc = CardLocation::InList {
+                board_id: board_id.clone(),
+                list_id,
+            };
+            if loc.card_path(data_dir, card_id).exists() {
+                return Ok(loc);
             }
         }
-        let orphan_path = archived_cards_dir(data_dir, &board_id).join(format!("{card_id}.json"));
-        if orphan_path.exists() {
-            return Ok(CardLocation::Orphaned { board_id });
+        let loc = CardLocation::Orphaned { board_id };
+        if loc.card_path(data_dir, card_id).exists() {
+            return Ok(loc);
         }
     }
     Err(AppError::NotFound("Card not found".into()))

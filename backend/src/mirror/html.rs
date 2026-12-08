@@ -150,22 +150,13 @@ struct FootnoteCtx<'a> {
 
 impl<'a> FootnoteCtx<'a> {
     fn from_doc(doc: &'a Value) -> Self {
-        let mut defs = HashMap::new();
-        if let Some(content) = doc.get("content").and_then(Value::as_array) {
-            for node in content {
-                if node.get("type").and_then(Value::as_str) == Some("footnote_list") {
-                    if let Some(items) = node.get("content").and_then(Value::as_array) {
-                        for def in items {
-                            if def.get("type").and_then(Value::as_str) == Some("footnote_def") {
-                                if let Some(id) = def.pointer("/attrs/id").and_then(Value::as_str) {
-                                    defs.insert(id, def);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let defs = content_of(doc)
+            .iter()
+            .filter(|n| is_type(n, "footnote_list"))
+            .flat_map(content_of)
+            .filter(|n| is_type(n, "footnote_def"))
+            .filter_map(|def| Some((str_attr(def, "id")?, def)))
+            .collect();
         Self {
             defs,
             order: Vec::new(),
@@ -201,6 +192,16 @@ struct CardRenderCtx<'a> {
     footnotes: FootnoteCtx<'a>,
 }
 
+/// Board colour of boards without one (the app's default).
+const DEFAULT_BOARD_COLOR: &str = "#0079bf";
+
+/// List label of an archived card: where it came from, if its list still exists.
+pub fn archived_list_label(origin_list_title: Option<&str>) -> String {
+    origin_list_title
+        .map(|t| format!("Archived (from {t})"))
+        .unwrap_or_else(|| "Archived (orphaned)".to_string())
+}
+
 /// Renders one saved card into standalone semantic HTML linking `../../../../style.css`.
 pub fn render_card_html(
     board: &MirrorBoard,
@@ -210,24 +211,33 @@ pub fn render_card_html(
     att_filenames: &BTreeMap<String, String>,
 ) -> String {
     let mut out = String::with_capacity(4096);
-    let plain_title = strip_title_markdown(&card.title);
-    let board_color = board.color.as_deref().unwrap_or("#0079bf");
+    let _ = writeln!(
+        out,
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>{} — {}</title>\n  <link rel=\"stylesheet\" href=\"../../../../style.css\">\n</head>\n<body class=\"card-page\">\n<article class=\"card-doc\">",
+        escape_html(&strip_title_markdown(&card.title)),
+        escape_html(&board.title)
+    );
+    render_card_header(board, list_label, card, is_archived, &mut out);
+    render_description_section(card, att_filenames, &mut out);
+    render_checklist_section(card, &mut out);
+    render_attachments_section(card, att_filenames, &mut out);
+    out.push_str("</article>\n</body>\n</html>\n");
+    out
+}
 
-    let label_map: HashMap<&str, &Label> =
-        board.labels.iter().map(|l| (l.id.as_str(), l)).collect();
+fn render_card_header(
+    board: &MirrorBoard,
+    list_label: &str,
+    card: &Card,
+    is_archived: bool,
+    out: &mut String,
+) {
+    let board_color = board.color.as_deref().unwrap_or(DEFAULT_BOARD_COLOR);
     let ordered_labels: Vec<&Label> = board
         .labels
         .iter()
         .filter(|l| card.label_ids.contains(&l.id))
         .collect();
-    let _ = label_map;
-
-    let _ = writeln!(
-        out,
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>{} — {}</title>\n  <link rel=\"stylesheet\" href=\"../../../../style.css\">\n</head>\n<body class=\"card-page\">\n<article class=\"card-doc\">",
-        escape_html(&plain_title),
-        escape_html(&board.title)
-    );
 
     out.push_str("  <header class=\"card-header\">\n");
     let _ = writeln!(
@@ -285,37 +295,43 @@ pub fn render_card_html(
         );
     }
     out.push_str("    </dl>\n  </header>\n");
+}
 
-    // Description
-    if !card.description.trim().is_empty() {
-        if let Ok(doc) = serde_json::from_str::<Value>(&card.description) {
-            let att_by_id = card
-                .attachments
-                .iter()
-                .map(|a| (a.id.as_str(), a))
-                .collect();
-            let mut ctx = CardRenderCtx {
-                attachments: att_filenames,
-                att_by_id,
-                footnotes: FootnoteCtx::from_doc(&doc),
-            };
-            let mut body_html = String::new();
-            if let Some(nodes) = doc.get("content").and_then(Value::as_array) {
-                render_blocks(nodes, &mut body_html, &mut ctx);
-            }
-            let footnotes_html = render_footnotes(&ctx.footnotes);
-            if !body_html.trim().is_empty() || !footnotes_html.is_empty() {
-                out.push_str(
-                    "  <section class=\"card-section card-description\">\n    <h2>Description</h2>\n",
-                );
-                out.push_str(&body_html);
-                out.push_str(&footnotes_html);
-                out.push_str("  </section>\n");
-            }
-        }
+/// Omitted when the description is empty or not a parseable document.
+fn render_description_section(
+    card: &Card,
+    att_filenames: &BTreeMap<String, String>,
+    out: &mut String,
+) {
+    if card.description.trim().is_empty() {
+        return;
     }
+    let Ok(doc) = serde_json::from_str::<Value>(&card.description) else {
+        return;
+    };
+    let mut ctx = CardRenderCtx {
+        attachments: att_filenames,
+        att_by_id: card
+            .attachments
+            .iter()
+            .map(|a| (a.id.as_str(), a))
+            .collect(),
+        footnotes: FootnoteCtx::from_doc(&doc),
+    };
+    let mut body_html = String::new();
+    render_blocks(content_of(&doc), &mut body_html, &mut ctx);
+    let footnotes_html = render_footnotes(&ctx.footnotes);
+    if !body_html.trim().is_empty() || !footnotes_html.is_empty() {
+        out.push_str(
+            "  <section class=\"card-section card-description\">\n    <h2>Description</h2>\n",
+        );
+        out.push_str(&body_html);
+        out.push_str(&footnotes_html);
+        out.push_str("  </section>\n");
+    }
+}
 
-    // Checklist
+fn render_checklist_section(card: &Card, out: &mut String) {
     if !card.checklist.is_empty() {
         let done_count = card.checklist.iter().filter(|i| i.done).count();
         let _ = writeln!(
@@ -334,8 +350,13 @@ pub fn render_card_html(
         }
         out.push_str("    </ul>\n  </section>\n");
     }
+}
 
-    // Attachments
+fn render_attachments_section(
+    card: &Card,
+    att_filenames: &BTreeMap<String, String>,
+    out: &mut String,
+) {
     if !card.attachments.is_empty() {
         let mut ordered_atts: Vec<&Attachment> = card.attachments.iter().collect();
         ordered_atts.sort_by(|a, b| {
@@ -363,36 +384,34 @@ pub fn render_card_html(
         }
         out.push_str("    </ul>\n  </section>\n");
     }
+}
 
-    out.push_str("</article>\n</body>\n</html>\n");
-    out
+/// A node's `content` children (none when absent or malformed).
+fn content_of(node: &Value) -> &[Value] {
+    node.get("content")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+}
+
+fn is_type(node: &Value, kind: &str) -> bool {
+    node.get("type").and_then(Value::as_str) == Some(kind)
+}
+
+fn str_attr<'a>(node: &'a Value, name: &str) -> Option<&'a str> {
+    node.get("attrs")?.get(name)?.as_str()
 }
 
 fn render_blocks(nodes: &[Value], out: &mut String, ctx: &mut CardRenderCtx<'_>) {
     for node in nodes {
-        let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
-        let content = node
-            .get("content")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        match kind {
+        let content = content_of(node);
+        match node.get("type").and_then(Value::as_str).unwrap_or("") {
             "paragraph" => {
                 out.push_str("<p>");
                 render_inline(content, out, ctx);
                 out.push_str("</p>\n");
             }
             "heading" => {
-                let level = node
-                    .pointer("/attrs/level")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1)
-                    .clamp(1, 3);
-                // Card title is h1, section headers are h2; map description h1..h3 -> h2..h4
-                let tag = match level {
-                    1 => "h2",
-                    2 => "h3",
-                    _ => "h4",
-                };
+                let tag = heading_tag(node.pointer("/attrs/level").and_then(Value::as_u64));
                 let _ = write!(out, "<{tag}>");
                 render_inline(content, out, ctx);
                 let _ = writeln!(out, "</{tag}>");
@@ -403,17 +422,7 @@ fn render_blocks(nodes: &[Value], out: &mut String, ctx: &mut CardRenderCtx<'_>)
                 out.push_str("</blockquote>\n");
             }
             "alert" => {
-                let raw_kind = node
-                    .pointer("/attrs/kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("note");
-                let (cls, title) = match raw_kind {
-                    "tip" => ("tip", "Tip"),
-                    "important" => ("important", "Important"),
-                    "warning" => ("warning", "Warning"),
-                    "caution" => ("caution", "Caution"),
-                    _ => ("note", "Note"),
-                };
+                let (cls, title) = alert_kind(str_attr(node, "kind"));
                 let _ = writeln!(
                     out,
                     "<aside class=\"alert alert--{cls}\">\n<strong class=\"alert-title\">{title}</strong>"
@@ -422,78 +431,24 @@ fn render_blocks(nodes: &[Value], out: &mut String, ctx: &mut CardRenderCtx<'_>)
                 out.push_str("</aside>\n");
             }
             "code_block" => {
-                let code_text: String = content
-                    .iter()
-                    .filter_map(|n| n.get("text").and_then(Value::as_str))
-                    .collect();
-                let _ = writeln!(out, "<pre><code>{}</code></pre>", escape_html(&code_text));
-            }
-            "lua_block" => {
-                let code_text: String = content
-                    .iter()
-                    .filter_map(|n| n.get("text").and_then(Value::as_str))
-                    .collect();
-                let output = node.pointer("/attrs/output").and_then(Value::as_str);
-                let error = node.pointer("/attrs/error").and_then(Value::as_str);
-                let ran_hash = node.pointer("/attrs/ran_hash").and_then(Value::as_str);
-                let has_result = output.is_some() || error.is_some();
-                let stale = has_result && ran_hash != Some(fnv1a_32_hex(&code_text).as_str());
-                let header = if stale { "Lua (outdated)" } else { "Lua" };
-
-                out.push_str("<div class=\"lua-block\">\n");
-                let _ = writeln!(out, "<div class=\"lua-header\">{header}</div>");
                 let _ = writeln!(
                     out,
-                    "<pre><code class=\"language-lua\">{}</code></pre>",
-                    escape_html(&code_text)
+                    "<pre><code>{}</code></pre>",
+                    escape_html(&text_of(content))
                 );
-                if has_result {
-                    out.push_str("<div class=\"lua-result\">");
-                    if let Some(out_str) = output.filter(|s| !s.is_empty() || error.is_none()) {
-                        let rendered = if out_str.is_empty() {
-                            "→ (no output)".to_string()
-                        } else {
-                            out_str
-                                .split('\n')
-                                .map(|l| format!("→ {l}"))
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        };
-                        let _ = write!(out, "<samp>{}</samp>", escape_html(&rendered));
-                    }
-                    if let Some(err_str) = error {
-                        if output.is_some() {
-                            out.push('\n');
-                        }
-                        let rendered = err_str
-                            .split('\n')
-                            .map(|l| format!("! {l}"))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        let _ = write!(
-                            out,
-                            "<samp class=\"lua-error\">{}</samp>",
-                            escape_html(&rendered)
-                        );
-                    }
-                    out.push_str("</div>\n");
-                }
-                out.push_str("</div>\n");
             }
+            "lua_block" => render_lua_block(node, out),
             "bullet_list" => {
                 out.push_str("<ul>\n");
                 render_list_items(content, out, ctx);
                 out.push_str("</ul>\n");
             }
             "ordered_list" => {
-                let order = node
-                    .pointer("/attrs/order")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1);
-                if order != 1 {
-                    let _ = writeln!(out, "<ol start=\"{order}\">");
-                } else {
-                    out.push_str("<ol>\n");
+                match node.pointer("/attrs/order").and_then(Value::as_u64) {
+                    Some(order) if order != 1 => {
+                        let _ = writeln!(out, "<ol start=\"{order}\">");
+                    }
+                    _ => out.push_str("<ol>\n"),
                 }
                 render_list_items(content, out, ctx);
                 out.push_str("</ol>\n");
@@ -505,6 +460,7 @@ fn render_blocks(nodes: &[Value], out: &mut String, ctx: &mut CardRenderCtx<'_>)
                     .unwrap_or(false);
                 render_table(content, matrix, out, ctx);
             }
+            // Rendered after the body, numbered by first reference.
             "footnote_list" => {}
             _ => {
                 if !content.is_empty() {
@@ -515,6 +471,85 @@ fn render_blocks(nodes: &[Value], out: &mut String, ctx: &mut CardRenderCtx<'_>)
             }
         }
     }
+}
+
+/// Card title is h1 and section headers h2, so description h1..h3 become h2..h4.
+fn heading_tag(level: Option<u64>) -> &'static str {
+    match level.unwrap_or(1).clamp(1, 3) {
+        1 => "h2",
+        2 => "h3",
+        _ => "h4",
+    }
+}
+
+/// CSS modifier and title of an alert `kind`; unknown kinds are notes.
+fn alert_kind(kind: Option<&str>) -> (&'static str, &'static str) {
+    match kind.unwrap_or("note") {
+        "tip" => ("tip", "Tip"),
+        "important" => ("important", "Important"),
+        "warning" => ("warning", "Warning"),
+        "caution" => ("caution", "Caution"),
+        _ => ("note", "Note"),
+    }
+}
+
+/// Concatenated `text` of the nodes (code block content).
+fn text_of(nodes: &[Value]) -> String {
+    nodes
+        .iter()
+        .filter_map(|n| n.get("text").and_then(Value::as_str))
+        .collect()
+}
+
+/// Every line of `text` behind `marker` (`→ ` output, `! ` error).
+fn prefix_lines(text: &str, marker: &str) -> String {
+    text.split('\n')
+        .map(|l| format!("{marker}{l}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Code plus its last saved result; a result from different code is marked
+/// outdated (the hash the editor stored when running, ADR-0028).
+fn render_lua_block(node: &Value, out: &mut String) {
+    let code = text_of(content_of(node));
+    let output = str_attr(node, "output");
+    let error = str_attr(node, "error");
+    let has_result = output.is_some() || error.is_some();
+    let stale = has_result && str_attr(node, "ran_hash") != Some(fnv1a_32_hex(&code).as_str());
+    let header = if stale { "Lua (outdated)" } else { "Lua" };
+
+    out.push_str("<div class=\"lua-block\">\n");
+    let _ = writeln!(out, "<div class=\"lua-header\">{header}</div>");
+    let _ = writeln!(
+        out,
+        "<pre><code class=\"language-lua\">{}</code></pre>",
+        escape_html(&code)
+    );
+    if has_result {
+        out.push_str("<div class=\"lua-result\">");
+        // An empty output is only worth showing when there is no error.
+        if let Some(output) = output.filter(|s| !s.is_empty() || error.is_none()) {
+            let rendered = if output.is_empty() {
+                "→ (no output)".to_string()
+            } else {
+                prefix_lines(output, "→ ")
+            };
+            let _ = write!(out, "<samp>{}</samp>", escape_html(&rendered));
+        }
+        if let Some(error) = error {
+            if output.is_some() {
+                out.push('\n');
+            }
+            let _ = write!(
+                out,
+                "<samp class=\"lua-error\">{}</samp>",
+                escape_html(&prefix_lines(error, "! "))
+            );
+        }
+        out.push_str("</div>\n");
+    }
+    out.push_str("</div>\n");
 }
 
 fn render_list_items(items: &[Value], out: &mut String, ctx: &mut CardRenderCtx<'_>) {
@@ -540,61 +575,25 @@ fn render_table(rows: &[Value], matrix: bool, out: &mut String, ctx: &mut CardRe
     out.push_str(class);
     out.push_str("\">\n");
     for (ri, row) in rows.iter().enumerate() {
-        let cells = row
-            .get("content")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
         out.push_str("<tr>");
-        for (ci, cell) in cells.iter().enumerate() {
+        for (ci, cell) in content_of(row).iter().enumerate() {
+            // A matrix's first row and column are headers; its corner is blank.
             let corner = matrix && ri == 0 && ci == 0;
-            let cell_type = cell.get("type").and_then(Value::as_str).unwrap_or("");
+            let header_cell = is_type(cell, "table_header");
             let is_header = if matrix {
-                !corner && ((ri == 0) || (ci == 0) || cell_type == "table_header")
+                !corner && (ri == 0 || ci == 0 || header_cell)
             } else {
-                ri == 0 || cell_type == "table_header"
+                ri == 0 || header_cell
             };
             let tag = if is_header { "th" } else { "td" };
-            let align = cell
-                .pointer("/attrs/align")
-                .and_then(Value::as_str)
-                .filter(|a| matches!(*a, "left" | "center" | "right"));
-            let colspan = cell
-                .pointer("/attrs/colspan")
-                .and_then(Value::as_u64)
-                .unwrap_or(1);
-            let rowspan = cell
-                .pointer("/attrs/rowspan")
-                .and_then(Value::as_u64)
-                .unwrap_or(1);
-
             let _ = write!(out, "<{tag}");
             if corner {
                 out.push_str(" class=\"matrix-corner\"");
             }
-            if colspan > 1 {
-                let _ = write!(out, " colspan=\"{colspan}\"");
-            }
-            if rowspan > 1 {
-                let _ = write!(out, " rowspan=\"{rowspan}\"");
-            }
-            if let Some(a) = align {
-                let _ = write!(out, " data-align=\"{a}\"");
-            }
+            write_cell_attrs(cell, out);
             out.push('>');
             if !corner {
-                if let Some(paras) = cell.get("content").and_then(Value::as_array) {
-                    if paras.len() == 1
-                        && paras[0].get("type").and_then(Value::as_str) == Some("paragraph")
-                    {
-                        let inner = paras[0]
-                            .get("content")
-                            .and_then(Value::as_array)
-                            .map_or(&[][..], Vec::as_slice);
-                        render_inline(inner, out, ctx);
-                    } else {
-                        render_blocks(paras, out, ctx);
-                    }
-                }
+                render_cell_content(cell, out, ctx);
             }
             let _ = write!(out, "</{tag}>");
         }
@@ -603,128 +602,156 @@ fn render_table(rows: &[Value], matrix: bool, out: &mut String, ctx: &mut CardRe
     out.push_str("</table>\n</div>\n");
 }
 
+fn write_cell_attrs(cell: &Value, out: &mut String) {
+    let span = |name: &str| {
+        cell.pointer(&format!("/attrs/{name}"))
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+    };
+    let (colspan, rowspan) = (span("colspan"), span("rowspan"));
+    if colspan > 1 {
+        let _ = write!(out, " colspan=\"{colspan}\"");
+    }
+    if rowspan > 1 {
+        let _ = write!(out, " rowspan=\"{rowspan}\"");
+    }
+    if let Some(a) = str_attr(cell, "align").filter(|a| matches!(*a, "left" | "center" | "right")) {
+        let _ = write!(out, " data-align=\"{a}\"");
+    }
+}
+
+/// A cell holding a single paragraph renders inline, without a `<p>`.
+fn render_cell_content(cell: &Value, out: &mut String, ctx: &mut CardRenderCtx<'_>) {
+    let Some(blocks) = cell.get("content").and_then(Value::as_array) else {
+        return;
+    };
+    match blocks.as_slice() {
+        [only] if is_type(only, "paragraph") => render_inline(content_of(only), out, ctx),
+        _ => render_blocks(blocks, out, ctx),
+    }
+}
+
 fn render_inline(nodes: &[Value], out: &mut String, ctx: &mut CardRenderCtx<'_>) {
     for n in nodes {
         match n.get("type").and_then(Value::as_str) {
             Some("hard_break") => out.push_str("<br>"),
             Some("footnote_ref") => {
-                if let Some(id) = n.pointer("/attrs/id").and_then(Value::as_str) {
-                    if let Some((num, anchor)) = ctx.footnotes.register_ref(id) {
-                        let _ = write!(
-                            out,
-                            "<sup id=\"{anchor}\"><a href=\"#fn-{num}\">[{num}]</a></sup>"
-                        );
-                    }
-                }
-            }
-            Some("image") => {
-                let att_id = n
-                    .pointer("/attrs/att")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let alt = n
-                    .pointer("/attrs/alt")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if let Some(disk_name) = ctx.attachments.get(att_id) {
-                    let src = format!("./attachments/{}", encode_path_segment(disk_name));
-                    let label = if alt.is_empty() {
-                        ctx.att_by_id
-                            .get(att_id)
-                            .map(|a| a.filename.as_str())
-                            .unwrap_or("")
-                    } else {
-                        alt
-                    };
+                if let Some((num, anchor)) =
+                    str_attr(n, "id").and_then(|id| ctx.footnotes.register_ref(id))
+                {
                     let _ = write!(
                         out,
-                        "<img class=\"inline-image\" src=\"{}\" alt=\"{}\">",
-                        escape_html(&src),
-                        escape_html(label)
-                    );
-                } else {
-                    let label = if alt.is_empty() { "image" } else { alt };
-                    let _ = write!(
-                        out,
-                        "<span class=\"inline-image-missing\">[missing image: {}]</span>",
-                        escape_html(label)
+                        "<sup id=\"{anchor}\"><a href=\"#fn-{num}\">[{num}]</a></sup>"
                     );
                 }
             }
+            Some("image") => render_image(n, out, ctx),
             _ => {
-                let Some(text) = n.get("text").and_then(Value::as_str) else {
-                    continue;
-                };
-                let mut bold = false;
-                let mut italic = false;
-                let mut code = false;
-                let mut highlight: Option<&str> = None;
-                let mut link_href: Option<&str> = None;
-                let mut link_title: Option<&str> = None;
-
-                if let Some(marks) = n.get("marks").and_then(Value::as_array) {
-                    for m in marks {
-                        match m.get("type").and_then(Value::as_str) {
-                            Some("strong") => bold = true,
-                            Some("em") => italic = true,
-                            Some("code") => code = true,
-                            Some("highlight") => {
-                                highlight = m
-                                    .pointer("/attrs/color")
-                                    .and_then(Value::as_str)
-                                    .filter(|c| {
-                                        matches!(
-                                            *c,
-                                            "yellow"
-                                                | "orange"
-                                                | "red"
-                                                | "pink"
-                                                | "purple"
-                                                | "blue"
-                                                | "green"
-                                                | "gray"
-                                        )
-                                    });
-                            }
-                            Some("link") => {
-                                link_href = m
-                                    .pointer("/attrs/href")
-                                    .and_then(Value::as_str)
-                                    .filter(|u| is_safe_url(u));
-                                link_title = m.pointer("/attrs/title").and_then(Value::as_str);
-                            }
-                            _ => {}
-                        }
-                    }
+                if let Some(text) = n.get("text").and_then(Value::as_str) {
+                    out.push_str(&render_marked_text(text, n.get("marks")));
                 }
-
-                let mut seg = escape_html(text);
-                if code {
-                    seg = format!("<code>{seg}</code>");
-                }
-                if italic {
-                    seg = format!("<em>{seg}</em>");
-                }
-                if bold {
-                    seg = format!("<strong>{seg}</strong>");
-                }
-                if let Some(color) = highlight {
-                    seg = format!("<mark data-color=\"{color}\">{seg}</mark>");
-                }
-                if let Some(href) = link_href {
-                    let title_attr = link_title
-                        .filter(|t| !t.is_empty())
-                        .map(|t| format!(" title=\"{}\"", escape_html(t)))
-                        .unwrap_or_default();
-                    seg = format!(
-                        "<a href=\"{}\"{title_attr} target=\"_blank\" rel=\"noopener noreferrer\">{seg}</a>",
-                        escape_html(href)
-                    );
-                }
-                out.push_str(&seg);
             }
         }
     }
+}
+
+/// An inline image from the card's mirrored attachments, or a placeholder
+/// naming it when the attachment is gone.
+fn render_image(node: &Value, out: &mut String, ctx: &CardRenderCtx<'_>) {
+    let att_id = str_attr(node, "att").unwrap_or("");
+    let alt = str_attr(node, "alt").unwrap_or("");
+    let Some(disk_name) = ctx.attachments.get(att_id) else {
+        let label = if alt.is_empty() { "image" } else { alt };
+        let _ = write!(
+            out,
+            "<span class=\"inline-image-missing\">[missing image: {}]</span>",
+            escape_html(label)
+        );
+        return;
+    };
+    let src = format!("./attachments/{}", encode_path_segment(disk_name));
+    let label = if alt.is_empty() {
+        ctx.att_by_id
+            .get(att_id)
+            .map(|a| a.filename.as_str())
+            .unwrap_or("")
+    } else {
+        alt
+    };
+    let _ = write!(
+        out,
+        "<img class=\"inline-image\" src=\"{}\" alt=\"{}\">",
+        escape_html(&src),
+        escape_html(label)
+    );
+}
+
+const HIGHLIGHT_COLORS: [&str; 8] = [
+    "yellow", "orange", "red", "pink", "purple", "blue", "green", "gray",
+];
+
+/// The text node's formatting marks, unknown or unsafe ones dropped.
+#[derive(Default)]
+struct Marks<'a> {
+    bold: bool,
+    italic: bool,
+    code: bool,
+    highlight: Option<&'a str>,
+    link_href: Option<&'a str>,
+    link_title: Option<&'a str>,
+}
+
+impl<'a> Marks<'a> {
+    fn parse(marks: Option<&'a Value>) -> Self {
+        let mut out = Self::default();
+        for m in marks.and_then(Value::as_array).into_iter().flatten() {
+            match m.get("type").and_then(Value::as_str) {
+                Some("strong") => out.bold = true,
+                Some("em") => out.italic = true,
+                Some("code") => out.code = true,
+                Some("highlight") => {
+                    out.highlight = str_attr(m, "color").filter(|c| HIGHLIGHT_COLORS.contains(c));
+                }
+                Some("link") => {
+                    out.link_href = str_attr(m, "href").filter(|u| is_safe_url(u));
+                    out.link_title = str_attr(m, "title");
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// Escaped `text` wrapped in its marks, innermost first: code, em, strong,
+/// mark, link.
+fn render_marked_text(text: &str, marks: Option<&Value>) -> String {
+    let marks = Marks::parse(marks);
+    let mut seg = escape_html(text);
+    if marks.code {
+        seg = format!("<code>{seg}</code>");
+    }
+    if marks.italic {
+        seg = format!("<em>{seg}</em>");
+    }
+    if marks.bold {
+        seg = format!("<strong>{seg}</strong>");
+    }
+    if let Some(color) = marks.highlight {
+        seg = format!("<mark data-color=\"{color}\">{seg}</mark>");
+    }
+    if let Some(href) = marks.link_href {
+        let title_attr = marks
+            .link_title
+            .filter(|t| !t.is_empty())
+            .map(|t| format!(" title=\"{}\"", escape_html(t)))
+            .unwrap_or_default();
+        seg = format!(
+            "<a href=\"{}\"{title_attr} target=\"_blank\" rel=\"noopener noreferrer\">{seg}</a>",
+            escape_html(href)
+        );
+    }
+    seg
 }
 
 fn render_footnotes(footnotes: &FootnoteCtx<'_>) -> String {
@@ -743,22 +770,16 @@ fn render_footnotes(footnotes: &FootnoteCtx<'_>) -> String {
             .map(|(_, a)| a.as_str())
             .unwrap_or("");
         let _ = write!(out, "<li id=\"fn-{num}\">");
-        if let Some(paras) = def.get("content").and_then(Value::as_array) {
-            for (pi, p) in paras.iter().enumerate() {
-                if pi > 0 {
+        // Footnotes are plain text: marks are dropped, paragraphs become breaks.
+        for (pi, p) in content_of(def).iter().enumerate() {
+            if pi > 0 {
+                out.push_str("<br>");
+            }
+            for n in content_of(p) {
+                if is_type(n, "hard_break") {
                     out.push_str("<br>");
-                }
-                if let Some(inline_nodes) = p.get("content").and_then(Value::as_array) {
-                    for n in inline_nodes {
-                        match n.get("type").and_then(Value::as_str) {
-                            Some("hard_break") => out.push_str("<br>"),
-                            _ => {
-                                if let Some(t) = n.get("text").and_then(Value::as_str) {
-                                    out.push_str(&escape_html(t));
-                                }
-                            }
-                        }
-                    }
+                } else if let Some(t) = n.get("text").and_then(Value::as_str) {
+                    out.push_str(&escape_html(t));
                 }
             }
         }
@@ -869,7 +890,7 @@ fn find_first_card(snapshot: &MirrorSnapshot) -> Option<(String, String)> {
 fn render_board_tree(board: &MirrorBoard, first_card: Option<&(String, String)>, out: &mut String) {
     let total_active: usize = board.lists.iter().map(|l| l.cards.len()).sum();
     let total_cards = total_active + board.archived_cards.len();
-    let color = board.color.as_deref().unwrap_or("#0079bf");
+    let color = board.color.as_deref().unwrap_or(DEFAULT_BOARD_COLOR);
     let _ = writeln!(
         out,
         "      <details class=\"board-group\">\n        <summary class=\"board-summary\"><span class=\"board-dot\" style=\"--board-color:{}\"></span><span>{}</span><span class=\"group-count\">{total_cards}</span></summary>",
@@ -915,10 +936,7 @@ fn render_board_tree(board: &MirrorBoard, first_card: Option<&(String, String)>,
             origin_list_title,
         } in &board.archived_cards
         {
-            let list_label = origin_list_title
-                .as_deref()
-                .map(|t| format!("Archived (from {t})"))
-                .unwrap_or_else(|| "Archived (orphaned)".to_string());
+            let list_label = archived_list_label(origin_list_title.as_deref());
             render_card_nav_item(
                 board,
                 &list_label,
@@ -1238,6 +1256,35 @@ mod tests {
         assert!(html.contains("href=\"./attachments/att2.tar.gz\""));
         assert!(html.contains("Backup (1).tar.gz"));
         assert!(html.contains("data-done=\"true\""));
+    }
+
+    #[test]
+    fn block_helpers_map_levels_kinds_labels_and_lua_results() {
+        assert_eq!(archived_list_label(Some("Todo")), "Archived (from Todo)");
+        assert_eq!(archived_list_label(None), "Archived (orphaned)");
+        assert_eq!(heading_tag(None), "h2");
+        assert_eq!(heading_tag(Some(2)), "h3");
+        assert_eq!(heading_tag(Some(9)), "h4");
+        assert_eq!(alert_kind(Some("bogus")), ("note", "Note"));
+
+        let lua = |attrs: serde_json::Value| {
+            let node = serde_json::json!({ "type": "lua_block", "attrs": attrs,
+                "content": [{ "type": "text", "text": "x" }] });
+            let mut out = String::new();
+            render_lua_block(&node, &mut out);
+            out
+        };
+        let failed = lua(serde_json::json!({ "output": "", "error": "a\nb" }));
+        assert!(failed.contains("Lua (outdated)"));
+        assert!(
+            !failed.contains("no output"),
+            "empty output hidden behind an error"
+        );
+        assert!(failed.contains("<samp class=\"lua-error\">! a\n! b</samp>"));
+        let silent = lua(serde_json::json!({ "output": "", "ran_hash": fnv1a_32_hex("x") }));
+        assert!(silent.contains("<div class=\"lua-header\">Lua</div>"));
+        assert!(silent.contains("<samp>→ (no output)</samp>"));
+        assert!(!lua(serde_json::json!({})).contains("lua-result"));
     }
 
     #[test]

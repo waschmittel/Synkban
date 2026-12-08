@@ -2,16 +2,20 @@
 //! active; archived-but-orphaned cards (e.g. their list was deleted) live in
 //! `boards/{bid}/archived_cards/{cid}.json`.
 
+use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::errors::AppError;
-use crate::models::{Card, CardContent, CardHistory, CardPatch, HistoryEntry};
+use crate::models::{Card, CardContent, CardHistory, CardPatch, ChecklistItem, HistoryEntry};
+use crate::store::attachments::{load_attachments, move_card_attachments};
 use crate::store::card_index::{self, CardLocation};
-use crate::store::image_refs;
-use crate::store::io::{now_timestamp, read_json, remove_dir_if_empty, track, write_json};
+use crate::store::io::{
+    now_timestamp, read_json, remove_dir_if_empty, set_archived, track, write_json,
+};
 use crate::store::lists::find_board_for_list;
 use crate::store::paths::*;
+use crate::store::{image_refs, walk};
 
 /// Extracts plain text from a ProseMirror doc JSON string. Walks the tree
 /// and concatenates every `text` node, inserting a space between block-level
@@ -25,17 +29,17 @@ pub(crate) fn extract_prose_text(json: &str) -> String {
         return String::new();
     };
     let mut out = String::new();
-    walk(&value, &mut out);
+    collect_text(&value, &mut out);
     out.trim().to_string()
 }
 
-fn walk(node: &serde_json::Value, out: &mut String) {
+fn collect_text(node: &serde_json::Value, out: &mut String) {
     if let Some(text) = node.get("text").and_then(|t| t.as_str()) {
         out.push_str(text);
     }
     if let Some(content) = node.get("content").and_then(|c| c.as_array()) {
         for child in content {
-            walk(child, out);
+            collect_text(child, out);
         }
         if !out.is_empty() && !out.ends_with(' ') {
             out.push(' ');
@@ -80,9 +84,8 @@ fn prune_label_ids(data_dir: &Path, board_id: &str, card: &mut Card) {
         return;
     }
     if let Ok(bf) = crate::store::boards::read_board_file(data_dir, board_id) {
-        let valid: std::collections::HashSet<&str> =
-            bf.labels.iter().map(|l| l.id.as_str()).collect();
-        let mut seen = std::collections::HashSet::new();
+        let valid: HashSet<&str> = bf.labels.iter().map(|l| l.id.as_str()).collect();
+        let mut seen = HashSet::new();
         card.label_ids
             .retain(|id| valid.contains(id.as_str()) && seen.insert(id.clone()));
     }
@@ -91,23 +94,8 @@ fn prune_label_ids(data_dir: &Path, board_id: &str, card: &mut Card) {
 /// Versions kept in a card's change history; older ones are dropped.
 pub const HISTORY_LIMIT: usize = 100;
 
-fn card_path(data_dir: &Path, card_id: &str, loc: &CardLocation) -> PathBuf {
-    match loc {
-        CardLocation::InList { board_id, list_id } => {
-            cards_dir(data_dir, board_id, list_id).join(format!("{card_id}.json"))
-        }
-        CardLocation::Orphaned { board_id } => {
-            archived_cards_dir(data_dir, board_id).join(format!("{card_id}.json"))
-        }
-    }
-}
-
-fn attachment_ids(
-    data_dir: &Path,
-    board_id: &str,
-    card_id: &str,
-) -> std::collections::HashSet<String> {
-    crate::store::attachments::load_attachments(data_dir, board_id, card_id)
+fn attachment_ids(data_dir: &Path, board_id: &str, card_id: &str) -> HashSet<String> {
+    load_attachments(data_dir, board_id, card_id)
         .into_iter()
         .map(|a| a.id)
         .collect()
@@ -117,10 +105,9 @@ fn attachment_ids(
 /// (ADR-0020). Writes the card only when something changed.
 pub(crate) fn drop_dangling_image_refs(data_dir: &Path, card_id: &str) -> Result<(), AppError> {
     let loc = card_index::locate(data_dir, card_id)?;
-    let path = card_path(data_dir, card_id, &loc);
+    let path = loc.card_path(data_dir, card_id);
     let mut card = read_card(&path)?;
-    let (CardLocation::InList { board_id, .. } | CardLocation::Orphaned { board_id }) = &loc;
-    let ids = attachment_ids(data_dir, board_id, card_id);
+    let ids = attachment_ids(data_dir, loc.board_id(), card_id);
     if let Some(pruned) = image_refs::prune_image_refs(&card.description, &ids) {
         card.description = pruned;
         refresh_description_text(&mut card);
@@ -130,7 +117,7 @@ pub(crate) fn drop_dangling_image_refs(data_dir: &Path, card_id: &str) -> Result
 }
 
 fn attachment_names(data_dir: &Path, board_id: &str, card_id: &str) -> Vec<String> {
-    crate::store::attachments::load_attachments(data_dir, board_id, card_id)
+    load_attachments(data_dir, board_id, card_id)
         .into_iter()
         .map(|a| a.filename)
         .collect()
@@ -174,13 +161,10 @@ fn record_history(card: &mut Card, before: CardContent, attachments: Vec<String>
 /// card file, so their changes don't pass through `update_card`.
 pub(crate) fn content_snapshot(data_dir: &Path, card_id: &str) -> Result<CardContent, AppError> {
     let loc = card_index::locate(data_dir, card_id)?;
-    let card = read_card(&card_path(data_dir, card_id, &loc))?;
-    let board_id = match &loc {
-        CardLocation::InList { board_id, .. } | CardLocation::Orphaned { board_id } => board_id,
-    };
+    let card = read_card(&loc.card_path(data_dir, card_id))?;
     Ok(content_of(
         &card,
-        attachment_names(data_dir, board_id, card_id),
+        attachment_names(data_dir, loc.board_id(), card_id),
     ))
 }
 
@@ -190,12 +174,9 @@ pub(crate) fn record_attachment_change(
     before: CardContent,
 ) -> Result<(), AppError> {
     let loc = card_index::locate(data_dir, card_id)?;
-    let path = card_path(data_dir, card_id, &loc);
+    let path = loc.card_path(data_dir, card_id);
     let mut card = read_card(&path)?;
-    let board_id = match &loc {
-        CardLocation::InList { board_id, .. } | CardLocation::Orphaned { board_id } => board_id,
-    };
-    let after = content_of(&card, attachment_names(data_dir, board_id, card_id));
+    let after = content_of(&card, attachment_names(data_dir, loc.board_id(), card_id));
     if before == after {
         return Ok(());
     }
@@ -207,16 +188,14 @@ pub(crate) fn record_attachment_change(
 /// labels (in board order), and each attachment with its thumbnail.
 pub fn export_card(data_dir: &Path, card_id: &str) -> Result<crate::pdf::CardExport, AppError> {
     let loc = card_index::locate(data_dir, card_id)?;
-    let mut card = read_card(&card_path(data_dir, card_id, &loc))?;
-    let (CardLocation::InList { board_id, .. } | CardLocation::Orphaned { board_id }) = &loc;
+    let mut card = read_card(&loc.card_path(data_dir, card_id))?;
+    let board_id = loc.board_id();
     let board = crate::store::boards::read_board_file(data_dir, board_id)?;
-    let attachments = crate::store::attachments::load_attachments(data_dir, board_id, card_id)
+    let att_dir = attachment_dir(data_dir, board_id, card_id);
+    let attachments = load_attachments(data_dir, board_id, card_id)
         .into_iter()
         .map(|att| {
-            let thumb = std::fs::read(
-                attachment_dir(data_dir, board_id, card_id).join(format!("{}_thumb", att.id)),
-            )
-            .ok();
+            let thumb = fs::read(att_dir.join(format!("{}_thumb", att.id))).ok();
             (att, thumb)
         })
         .collect();
@@ -224,8 +203,7 @@ pub fn export_card(data_dir: &Path, card_id: &str) -> Result<crate::pdf::CardExp
     let originals = image_refs::referenced_ids(&card.description)
         .into_iter()
         .filter_map(|id| {
-            let bytes =
-                std::fs::read(attachment_dir(data_dir, board_id, card_id).join(&id)).ok()?;
+            let bytes = fs::read(att_dir.join(&id)).ok()?;
             Some((id, bytes))
         })
         .collect();
@@ -247,11 +225,8 @@ pub fn export_card(data_dir: &Path, card_id: &str) -> Result<crate::pdf::CardExp
 /// The card's current content plus its recorded versions, newest first.
 pub fn get_card_history(data_dir: &Path, card_id: &str) -> Result<CardHistory, AppError> {
     let loc = card_index::locate(data_dir, card_id)?;
-    let card = read_card(&card_path(data_dir, card_id, &loc))?;
-    let board_id = match &loc {
-        CardLocation::InList { board_id, .. } | CardLocation::Orphaned { board_id } => board_id,
-    };
-    let current = content_of(&card, attachment_names(data_dir, board_id, card_id));
+    let card = read_card(&loc.card_path(data_dir, card_id))?;
+    let current = content_of(&card, attachment_names(data_dir, loc.board_id(), card_id));
     let mut entries = card.history;
     entries.reverse();
     Ok(CardHistory { current, entries })
@@ -269,13 +244,9 @@ pub fn create_card_with(
     label_ids: &[String],
     due_date: Option<&str>,
 ) -> Result<Card, AppError> {
-    if title.trim().is_empty() {
-        return Err(AppError::BadRequest("card title must not be empty".into()));
-    }
-    if due_date.is_some_and(|d| !is_valid_iso_date(d)) {
-        return Err(AppError::BadRequest(
-            "due_date must be in YYYY-MM-DD format".into(),
-        ));
+    check_non_empty(title, "card title")?;
+    if let Some(d) = due_date {
+        check_due_date(d)?;
     }
     let board_id = find_board_for_list(data_dir, list_id)?;
     let id = uuid::Uuid::new_v4().to_string();
@@ -332,180 +303,179 @@ fn update_card_with_history(
     card_id: &str,
     patch: CardPatch,
 ) -> Result<Card, AppError> {
+    let loc = card_index::locate(data_dir, card_id)?;
+    let board_id = loc.board_id();
+    let path = loc.card_path(data_dir, card_id);
+    let mut card = read_card(&path)?;
+    let attachments = attachment_names(data_dir, board_id, card_id);
+    let before = Before {
+        content: content_of(&card, attachments.clone()),
+        attachments,
+    };
+    let list_id = patch.list_id;
+    apply_patch(data_dir, board_id, card_id, &mut card, patch)?;
+
+    // Restoring an orphaned card requires a target list.
+    let restoring = matches!(loc, CardLocation::Orphaned { .. }) && !card.archived;
+    let target_list_id = if restoring {
+        Some(list_id.ok_or_else(|| {
+            AppError::BadRequest("list_id required when restoring orphaned card".into())
+        })?)
+    } else {
+        // Moving to the list it is in is no move; an archived orphan moves anywhere.
+        let current = match &loc {
+            CardLocation::InList { list_id, .. } => list_id.as_str(),
+            CardLocation::Orphaned { .. } => "",
+        };
+        list_id.filter(|id| *id != current)
+    };
+    match target_list_id {
+        Some(to_list) => move_card(
+            data_dir, card_id, &mut card, &loc, to_list, restoring, before,
+        )?,
+        None => {
+            commit(data_dir, board_id, &mut card, before, &path)?;
+            card.attachments = load_attachments(data_dir, board_id, card_id);
+        }
+    }
+    Ok(card)
+}
+
+/// Validates and applies every field of `patch` except `list_id`.
+fn apply_patch(
+    data_dir: &Path,
+    board_id: &str,
+    card_id: &str,
+    card: &mut Card,
+    patch: CardPatch,
+) -> Result<(), AppError> {
     let CardPatch {
         title,
         description,
         position,
-        list_id: new_list_id,
+        list_id: _,
         label_ids,
         archived,
         due_date,
         checklist,
     } = patch;
-    let loc = card_index::locate(data_dir, card_id)?;
-    let (source_board_id, old_list_id, old_path, is_orphaned) = match &loc {
-        CardLocation::InList { board_id, list_id } => {
-            let path = cards_dir(data_dir, board_id, list_id).join(format!("{card_id}.json"));
-            (board_id.clone(), list_id.clone(), path, false)
-        }
-        CardLocation::Orphaned { board_id } => {
-            let path = archived_cards_dir(data_dir, board_id).join(format!("{card_id}.json"));
-            (board_id.clone(), String::new(), path, true)
-        }
-    };
-    let mut card = read_card(&old_path)?;
-    let attachments = attachment_names(data_dir, &source_board_id, card_id);
-    let before = content_of(&card, attachments.clone());
-
     if let Some(t) = title {
-        if t.trim().is_empty() {
-            return Err(AppError::BadRequest("card title must not be empty".into()));
-        }
+        check_non_empty(t, "card title")?;
         card.title = t.to_string();
     }
     if let Some(d) = description {
         crate::schema::validate_description(d)?;
-        card.description = d.to_string();
-        if let Some(pruned) = image_refs::prune_image_refs(
-            &card.description,
-            &attachment_ids(data_dir, &source_board_id, card_id),
-        ) {
-            card.description = pruned;
-        }
-        refresh_description_text(&mut card);
+        // No reference may point at an attachment the card lacks (ADR-0020).
+        let ids = attachment_ids(data_dir, board_id, card_id);
+        card.description = image_refs::prune_image_refs(d, &ids).unwrap_or_else(|| d.to_string());
+        refresh_description_text(card);
     }
     if let Some(p) = position {
-        if !p.is_finite() {
-            return Err(AppError::BadRequest(
-                "position must be a finite number".into(),
-            ));
-        }
+        check_position(p)?;
         card.position = p;
     }
     if let Some(ids) = label_ids {
         card.label_ids = ids.to_vec();
     }
     if let Some(a) = archived {
-        if a && !card.archived {
-            card.archived_at = Some(now_timestamp());
-        } else if !a {
-            card.archived_at = None;
-        }
-        card.archived = a;
+        set_archived(&mut card.archived, &mut card.archived_at, a);
     }
     if let Some(dd) = due_date {
         if let Some(d) = dd {
-            if !is_valid_iso_date(d) {
-                return Err(AppError::BadRequest(
-                    "due_date must be in YYYY-MM-DD format".into(),
-                ));
-            }
+            check_due_date(d)?;
         }
-        card.due_date = dd.map(|s| s.to_string());
+        card.due_date = dd.map(str::to_string);
     }
     if let Some(items) = checklist {
-        let mut seen = std::collections::HashSet::with_capacity(items.len());
-        for item in &items {
-            if item.id.trim().is_empty() || item.text.trim().is_empty() || !seen.insert(&item.id) {
-                return Err(AppError::BadRequest(
-                    "checklist items must have unique non-empty ids and non-empty text".into(),
-                ));
-            }
-        }
+        check_checklist(&items)?;
         card.checklist = items;
     }
+    Ok(())
+}
 
-    // Restoring an orphaned card requires a target list.
-    if is_orphaned && !card.archived {
-        let target_list_id = new_list_id.ok_or_else(|| {
-            AppError::BadRequest("list_id required when restoring orphaned card".into())
-        })?;
-        let target_board_id = find_board_for_list(data_dir, target_list_id)?;
-        let max_pos = max_position(data_dir, &target_board_id, target_list_id)?;
-        card.list_id = target_list_id.to_string();
-        card.position = max_pos + 1.0;
-        let new_dir = cards_dir(data_dir, &target_board_id, target_list_id);
-        fs::create_dir_all(&new_dir)?;
-        prune_label_ids(data_dir, &target_board_id, &mut card);
-        record_history(&mut card, before, attachments);
-        write_card(&new_dir.join(format!("{card_id}.json")), &mut card)?;
-        track("deleted", &old_path);
-        fs::remove_file(&old_path)?;
-        if let Some(parent) = old_path.parent() {
-            remove_dir_if_empty(parent);
-        }
-        if target_board_id != source_board_id {
-            crate::store::attachments::move_card_attachments(
-                data_dir,
-                &source_board_id,
-                &target_board_id,
-                card_id,
-            )?;
-        }
-        card_index::record(
-            card_id,
-            CardLocation::InList {
-                board_id: target_board_id.clone(),
-                list_id: target_list_id.to_string(),
-            },
-        );
-        card.attachments =
-            crate::store::attachments::load_attachments(data_dir, &target_board_id, card_id);
-        return Ok(card);
+fn check_checklist(items: &[ChecklistItem]) -> Result<(), AppError> {
+    let mut seen = HashSet::with_capacity(items.len());
+    let valid = items.iter().all(|item| {
+        !item.id.trim().is_empty() && !item.text.trim().is_empty() && seen.insert(&item.id)
+    });
+    valid.then_some(()).ok_or_else(|| {
+        AppError::BadRequest(
+            "checklist items must have unique non-empty ids and non-empty text".into(),
+        )
+    })
+}
+
+/// The card's content before an edit, for `record_history`.
+struct Before {
+    content: CardContent,
+    attachments: Vec<String>,
+}
+
+/// Prunes labels against `board_id`, records history and writes the card.
+fn commit(
+    data_dir: &Path,
+    board_id: &str,
+    card: &mut Card,
+    before: Before,
+    path: &Path,
+) -> Result<(), AppError> {
+    prune_label_ids(data_dir, board_id, card);
+    record_history(card, before.content, before.attachments);
+    write_card(path, card)
+}
+
+/// Moves the card into `to_list` (any board), taking its attachments along.
+/// A restored orphan goes to the end of the list.
+fn move_card(
+    data_dir: &Path,
+    card_id: &str,
+    card: &mut Card,
+    from: &CardLocation,
+    to_list: &str,
+    restoring: bool,
+    before: Before,
+) -> Result<(), AppError> {
+    let to_board = find_board_for_list(data_dir, to_list)?;
+    if restoring {
+        card.position = max_position(data_dir, &to_board, to_list)? + 1.0;
     }
+    card.list_id = to_list.to_string();
+    let to_dir = cards_dir(data_dir, &to_board, to_list);
+    fs::create_dir_all(&to_dir)?;
+    commit(
+        data_dir,
+        &to_board,
+        card,
+        before,
+        &to_dir.join(format!("{card_id}.json")),
+    )?;
 
-    if let Some(target_list_id) = new_list_id {
-        if target_list_id != old_list_id {
-            let target_board_id = find_board_for_list(data_dir, target_list_id)?;
-            let new_dir = cards_dir(data_dir, &target_board_id, target_list_id);
-            fs::create_dir_all(&new_dir)?;
-            card.list_id = target_list_id.to_string();
-            prune_label_ids(data_dir, &target_board_id, &mut card);
-            record_history(&mut card, before, attachments);
-            write_card(&new_dir.join(format!("{card_id}.json")), &mut card)?;
-            track("deleted", &old_path);
-            fs::remove_file(&old_path)?;
-            if target_board_id != source_board_id {
-                crate::store::attachments::move_card_attachments(
-                    data_dir,
-                    &source_board_id,
-                    &target_board_id,
-                    card_id,
-                )?;
-            }
-            card_index::record(
-                card_id,
-                CardLocation::InList {
-                    board_id: target_board_id.clone(),
-                    list_id: target_list_id.to_string(),
-                },
-            );
-            card.attachments =
-                crate::store::attachments::load_attachments(data_dir, &target_board_id, card_id);
-            return Ok(card);
+    let from_path = from.card_path(data_dir, card_id);
+    track("deleted", &from_path);
+    fs::remove_file(&from_path)?;
+    if restoring {
+        if let Some(archive_dir) = from_path.parent() {
+            remove_dir_if_empty(archive_dir);
         }
     }
-
-    prune_label_ids(data_dir, &source_board_id, &mut card);
-    record_history(&mut card, before, attachments);
-    write_card(&old_path, &mut card)?;
-    card.attachments =
-        crate::store::attachments::load_attachments(data_dir, &source_board_id, card_id);
-    Ok(card)
+    if to_board != from.board_id() {
+        move_card_attachments(data_dir, from.board_id(), &to_board, card_id)?;
+    }
+    card_index::record(
+        card_id,
+        CardLocation::InList {
+            board_id: to_board.clone(),
+            list_id: to_list.to_string(),
+        },
+    );
+    card.attachments = load_attachments(data_dir, &to_board, card_id);
+    Ok(())
 }
 
 pub fn delete_card(data_dir: &Path, card_id: &str) -> Result<(), AppError> {
     let loc = card_index::locate(data_dir, card_id)?;
-    let (board_id, path) = match &loc {
-        CardLocation::InList { board_id, list_id } => (
-            board_id.clone(),
-            cards_dir(data_dir, board_id, list_id).join(format!("{card_id}.json")),
-        ),
-        CardLocation::Orphaned { board_id } => (
-            board_id.clone(),
-            archived_cards_dir(data_dir, board_id).join(format!("{card_id}.json")),
-        ),
-    };
+    let board_id = loc.board_id();
+    let path = loc.card_path(data_dir, card_id);
     let card = read_card(&path)?;
     if !card.archived {
         return Err(AppError::BadRequest(
@@ -514,7 +484,7 @@ pub fn delete_card(data_dir: &Path, card_id: &str) -> Result<(), AppError> {
     }
     track("deleted", &path);
     fs::remove_file(&path)?;
-    let att_dir = attachment_dir(data_dir, &board_id, card_id);
+    let att_dir = attachment_dir(data_dir, board_id, card_id);
     if att_dir.exists() {
         track("deleted dir", &att_dir);
         let _ = fs::remove_dir_all(&att_dir);
@@ -523,7 +493,7 @@ pub fn delete_card(data_dir: &Path, card_id: &str) -> Result<(), AppError> {
         remove_dir_if_empty(parent);
     }
     // Clean up archived_cards/ dir if empty after deleting orphaned card.
-    remove_dir_if_empty(&archived_cards_dir(data_dir, &board_id));
+    remove_dir_if_empty(&archived_cards_dir(data_dir, board_id));
     card_index::forget(card_id);
     Ok(())
 }
@@ -532,21 +502,20 @@ pub fn delete_card(data_dir: &Path, card_id: &str) -> Result<(), AppError> {
 /// their list directory with `archived=true`) and orphaned (in `archived_cards/`).
 pub fn get_archived_cards(data_dir: &Path, board_id: &str) -> Result<Vec<Card>, AppError> {
     check_id(board_id)?;
-    let board_json = board_dir(data_dir, board_id).join("board.json");
-    if !board_json.exists() {
+    if !board_json(data_dir, board_id).exists() {
         return Err(AppError::NotFound("Board not found".into()));
     }
     let mut archived = Vec::new();
-    for list_id in crate::store::walk::list_ids(data_dir, board_id)? {
+    for list_id in walk::list_ids(data_dir, board_id)? {
         archived.extend(
-            crate::store::walk::cards(data_dir, board_id, &list_id)?
+            walk::cards(data_dir, board_id, &list_id)?
                 .into_iter()
                 .filter(|c| c.archived),
         );
     }
-    archived.extend(crate::store::walk::orphaned_cards(data_dir, board_id)?);
+    archived.extend(walk::orphaned_cards(data_dir, board_id)?);
     for c in &mut archived {
-        c.attachments = crate::store::attachments::load_attachments(data_dir, board_id, &c.id);
+        c.attachments = load_attachments(data_dir, board_id, &c.id);
     }
     // Descending by archival date; legacy cards without one fall back to created_at.
     archived.sort_by(|a, b| {

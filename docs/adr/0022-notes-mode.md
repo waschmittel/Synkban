@@ -26,7 +26,7 @@ Cards with long descriptions are notes; opening, closing and reopening a modal p
 - **Text measure (default for all blocks):** every top-level description block (paragraphs, headings, lists, blockquotes, alerts, footnotes, and any future block) is capped at 90ch of the body font (`@property --text-measure`, so headings share the edge) and centred in width and horizontal position in the Notes pane by default. Only explicit wide-content exceptions (`table`, `pre`, `.lua-block`) opt out: in the pane they start at the measure and grow with their content, centred, scrolling sideways past the pane width. In `app.css`, top-level `.ProseMirror` block rules must use vertical margins only (`margin-block` / `margin-top` / `margin-bottom`, never horizontal `margin` shorthand), and the pane centring rules live after all block rules so new block types inherit measure alignment automatically. The modal is narrower than the measure and keeps its fixed full-width tables (ADR-0017).
 - The editor's base-keymap `Escape` (select parent node) is disabled: its node selection outlived the Escape and the next keystroke replaced the whole block.
 - Narrow windows (< 760 px) stack the master above the pane.
-- Covered by `notesView.test.ts`, `boardView.test.ts`, `e2e/notes.spec.ts`, `e2e/detail.spec.ts`, `e2e/tooltips.spec.ts`, backend store + integration tests.
+- Covered by `notesView.test.ts`, `board/notesSelection.test.ts`, `boardView.test.ts`, `e2e/notes.spec.ts`, `e2e/detail.spec.ts`, `e2e/tooltips.spec.ts`, backend store + integration tests.
 
 ## Considered and rejected
 

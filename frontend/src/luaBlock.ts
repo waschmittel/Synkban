@@ -7,8 +7,10 @@ import { keymap } from "prosemirror-keymap";
 import type { Node as PmNode } from "prosemirror-model";
 import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
+import { button, el, keepEditorFocus } from "./editorDom";
 import { hashLuaCode, runLua } from "./luaRunner";
-import { luaCompletionPlugin, luaHighlightPlugin } from "./luaSyntax";
+import { luaCompletionPlugin } from "./luaCompletionPopup";
+import { luaHighlightPlugin } from "./luaSyntax";
 import { accel, tip } from "./platform";
 import { schema } from "./schema";
 
@@ -64,6 +66,22 @@ export const runFocusedLuaBlock: Command = (state, dispatch, view) => {
   return true;
 };
 
+/// The header status of a block: running, outdated (code changed since the
+/// run), or the run's outcome.
+function runStatus(running: boolean, stale: boolean, output: string | null, error: string | null) {
+  if (running) return { text: "Running…", modifier: "running" };
+  if (stale) return { text: "Outdated", modifier: "stale" };
+  if (error !== null) return { text: "Error", modifier: "error" };
+  if (output !== null) return { text: "Ran", modifier: "ran" };
+  return { text: "", modifier: null };
+}
+
+/// Shows `text` in `pre`, or hides it when there is none.
+function showText(pre: HTMLElement, text: string | null) {
+  pre.hidden = text === null;
+  pre.textContent = text ?? "";
+}
+
 /// Creates the native ProseMirror NodeView for a `lua_block` node.
 /// Uses `contentDOM` directly on the `<pre>` element so cursor motion,
 /// padding clicks, drag selection, undo/redo, copy/paste, IME, and inline
@@ -76,49 +94,26 @@ export function createLuaBlockView(
   let node = initialNode;
   let running = false;
 
-  const dom = document.createElement("div");
-  dom.className = "lua-block";
+  const dom = el("div", "lua-block");
 
-  const header = document.createElement("div");
-  header.className = "lua-block-header";
+  const header = el("div", "lua-block-header");
   header.contentEditable = "false";
-
-  const badge = document.createElement("span");
-  badge.className = "lua-block-badge";
-  badge.textContent = "Lua";
-
-  const status = document.createElement("span");
-  status.className = "lua-block-status";
-
-  const actions = document.createElement("span");
-  actions.className = "lua-block-actions";
-
-  const clearBtn = document.createElement("button");
-  clearBtn.type = "button";
-  clearBtn.className = "lua-block-clear";
-  clearBtn.textContent = "Clear";
+  const badge = el("span", "lua-block-badge", "Lua");
+  const status = el("span", "lua-block-status");
+  const actions = el("span", "lua-block-actions");
+  const clearBtn = button("lua-block-clear", "Clear");
   clearBtn.title = "Clear output";
-
-  const runBtn = document.createElement("button");
-  runBtn.type = "button";
-  runBtn.className = "lua-block-run";
-  runBtn.textContent = "Run";
+  const runBtn = button("lua-block-run", "Run");
   runBtn.title = tip("Run Lua", accel("Enter"));
-
   actions.append(clearBtn, runBtn);
   header.append(badge, status, actions);
 
-  const pre = document.createElement("pre");
-  pre.className = "lua-block-pre lua-block-code";
+  const pre = el("pre", "lua-block-pre lua-block-code");
 
-  const result = document.createElement("div");
-  result.className = "lua-block-result";
+  const result = el("div", "lua-block-result");
   result.contentEditable = "false";
-
-  const outPre = document.createElement("pre");
-  outPre.className = "lua-block-output";
-  const errPre = document.createElement("pre");
-  errPre.className = "lua-block-error";
+  const outPre = el("pre", "lua-block-output");
+  const errPre = el("pre", "lua-block-error");
   result.append(outPre, errPre);
 
   dom.append(header, pre, result);
@@ -130,22 +125,10 @@ export function createLuaBlockView(
     const hasResult = output !== null || error !== null;
     const stale = hasResult && ranHash !== hashLuaCode(node.textContent);
 
+    const { text, modifier } = runStatus(running, stale, output, error);
     status.className = "lua-block-status";
-    if (running) {
-      status.textContent = "Running…";
-      status.classList.add("lua-block-status--running");
-    } else if (stale) {
-      status.textContent = "Outdated";
-      status.classList.add("lua-block-status--stale");
-    } else if (error !== null) {
-      status.textContent = "Error";
-      status.classList.add("lua-block-status--error");
-    } else if (output !== null) {
-      status.textContent = "Ran";
-      status.classList.add("lua-block-status--ran");
-    } else {
-      status.textContent = "";
-    }
+    status.textContent = text;
+    if (modifier) status.classList.add(`lua-block-status--${modifier}`);
 
     runBtn.disabled = running;
     clearBtn.hidden = !hasResult && !running;
@@ -153,24 +136,11 @@ export function createLuaBlockView(
 
     result.hidden = !hasResult;
     result.classList.toggle("lua-block-result--stale", stale);
-
-    if (output !== null) {
-      outPre.hidden = false;
-      outPre.textContent = output === "" && error === null ? "(no output)" : output;
-    } else {
-      outPre.hidden = true;
-      outPre.textContent = "";
-    }
-
-    if (error !== null) {
-      errPre.hidden = false;
-      errPre.textContent = error;
-    } else {
-      errPre.hidden = true;
-      errPre.textContent = "";
-    }
+    showText(outPre, output === "" && error === null ? "(no output)" : output);
+    showText(errPre, error);
   };
 
+  // A press on the header (not its buttons) puts the caret into the block.
   header.addEventListener("mousedown", (e) => {
     if ((e.target as Element | null)?.closest("button")) return;
     e.preventDefault();
@@ -183,17 +153,15 @@ export function createLuaBlockView(
       view.dispatch(tr.scrollIntoView());
     }
   });
-  for (const btn of [runBtn, clearBtn]) {
-    btn.addEventListener("mousedown", (e) => e.preventDefault());
-  }
-  runBtn.addEventListener("click", () => {
-    const pos = getPos();
-    if (pos !== undefined) runLuaBlockAt(view, pos);
-  });
-  clearBtn.addEventListener("click", () => {
-    const pos = getPos();
-    if (pos !== undefined) clearLuaBlockAt(view, pos);
-  });
+  const onClickAt = (btn: HTMLButtonElement, action: (view: EditorView, pos: number) => boolean) => {
+    keepEditorFocus(btn);
+    btn.addEventListener("click", () => {
+      const pos = getPos();
+      if (pos !== undefined) action(view, pos);
+    });
+  };
+  onClickAt(runBtn, runLuaBlockAt);
+  onClickAt(clearBtn, clearLuaBlockAt);
 
   controllers.set(dom, {
     getPos,
@@ -245,14 +213,14 @@ function upgradeCodeFenceToLua(
   ) {
     return false;
   }
-  if (dispatch) {
-    const from = $from.before();
-    const to = $from.after();
-    const tr = state.tr.replaceWith(from, to, schema.nodes.lua_block.create());
-    tr.setSelection(TextSelection.create(tr.doc, from + 1));
-    dispatch(tr.scrollIntoView());
-  }
+  if (dispatch) dispatch(replaceWithLuaBlock(state.tr, $from.before(), $from.after()).scrollIntoView());
   return true;
+}
+
+/// Replaces the block `from`–`to` with an empty `lua_block` holding the caret.
+function replaceWithLuaBlock(tr: Transaction, from: number, to: number): Transaction {
+  tr.replaceWith(from, to, schema.nodes.lua_block.create());
+  return tr.setSelection(TextSelection.create(tr.doc, from + 1));
 }
 
 interface FenceState {
@@ -261,6 +229,37 @@ interface FenceState {
 }
 
 const fenceKey = new PluginKey<FenceState>("lua-fence");
+
+/// The code block typing ``` just created, followed while what is typed into
+/// it (caret at its end) can still become `lua`.
+function freshCodeBlockPos(
+  tr: Transaction,
+  prev: FenceState,
+  oldState: EditorState,
+  newState: EditorState,
+): number | null {
+  const $old = oldState.selection.$from;
+  const $new = newState.selection.$from;
+  const createdNow =
+    tr.docChanged &&
+    $old.parent.type === schema.nodes.paragraph &&
+    $old.parent.textContent === "``" &&
+    $new.parent.type === schema.nodes.code_block &&
+    $new.parent.content.size === 0;
+  if (createdNow) return $new.before();
+  if (prev.freshCodePos === null) return null;
+  const mapped = tr.mapping.map(prev.freshCodePos, -1);
+  const n = newState.doc.nodeAt(mapped);
+  const sel = newState.selection;
+  const stillTyping =
+    n?.type === schema.nodes.code_block &&
+    "lua".startsWith(n.textContent) &&
+    sel instanceof TextSelection &&
+    sel.empty &&
+    sel.$from.before() === mapped &&
+    sel.$from.parentOffset === n.content.size;
+  return stillTyping ? mapped : null;
+}
 
 /// Automatically upgrades ```lua immediately once `a` is typed in a freshly
 /// fence-created code block, and swallows an optional delimiter Space/Enter.
@@ -273,30 +272,7 @@ function luaFencePlugin(): Plugin<FenceState> {
         if (tr.getMeta("history$")) return { freshCodePos: null, upgradedLuaPos: null };
 
         const meta = tr.getMeta(fenceKey) as { upgraded?: number | null } | undefined;
-        let freshCodePos: number | null = null;
-        if (
-          tr.docChanged &&
-          oldState.selection.$from.parent.type === schema.nodes.paragraph &&
-          oldState.selection.$from.parent.textContent === "``" &&
-          newState.selection.$from.parent.type === schema.nodes.code_block &&
-          newState.selection.$from.parent.content.size === 0
-        ) {
-          freshCodePos = newState.selection.$from.before();
-        } else if (prev.freshCodePos !== null) {
-          const mapped = tr.mapping.map(prev.freshCodePos, -1);
-          const n = newState.doc.nodeAt(mapped);
-          const sel = newState.selection;
-          if (
-            n?.type === schema.nodes.code_block &&
-            "lua".startsWith(n.textContent) &&
-            sel instanceof TextSelection &&
-            sel.empty &&
-            sel.$from.before() === mapped &&
-            sel.$from.parentOffset === n.content.size
-          ) {
-            freshCodePos = mapped;
-          }
-        }
+        const freshCodePos = freshCodeBlockPos(tr, prev, oldState, newState);
 
         let upgradedLuaPos: number | null = prev.upgradedLuaPos;
         if (meta && "upgraded" in meta) {
@@ -314,10 +290,7 @@ function luaFencePlugin(): Plugin<FenceState> {
       const pos = fs.freshCodePos;
       const node = newState.doc.nodeAt(pos);
       if (!node || node.type !== schema.nodes.code_block || node.textContent !== "lua") return null;
-      const tr = newState.tr.replaceWith(pos, pos + node.nodeSize, schema.nodes.lua_block.create());
-      tr.setSelection(TextSelection.create(tr.doc, pos + 1));
-      tr.setMeta(fenceKey, { upgraded: pos });
-      return tr;
+      return replaceWithLuaBlock(newState.tr, pos, pos + node.nodeSize).setMeta(fenceKey, { upgraded: pos });
     },
     props: {
       handleKeyDown(view, e) {

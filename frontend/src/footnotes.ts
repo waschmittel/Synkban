@@ -21,6 +21,8 @@ import type { Node as PmNode } from "prosemirror-model";
 import { keymap } from "prosemirror-keymap";
 import { schema } from "./schema";
 import { accelLabel } from "./platform";
+import { button, el } from "./editorDom";
+import { ancestorAt, named } from "./pmHelpers";
 
 export interface FootnoteDefInfo {
   id: string;
@@ -122,15 +124,8 @@ export function computeFootnotes(doc: PmNode): FootnoteInfo {
 }
 
 export function footnoteDefAt(state: EditorState): { id: string; pos: number; node: PmNode } | null {
-  const { $from } = state.selection;
-  const defType = schema.nodes.footnote_def;
-  for (let d = $from.depth; d > 0; d--) {
-    const node = $from.node(d);
-    if (node.type === defType) {
-      return { id: node.attrs.id as string, pos: $from.before(d), node };
-    }
-  }
-  return null;
+  const found = ancestorAt(state, (node) => node.type === schema.nodes.footnote_def);
+  return found && { id: found.node.attrs.id as string, pos: found.pos, node: found.node };
 }
 
 export function footnoteRefNearSelection(state: EditorState): { id: string; pos: number } | null {
@@ -152,30 +147,61 @@ export function footnoteRefNearSelection(state: EditorState): { id: string; pos:
   return null;
 }
 
+const NO_FOOTNOTE_INSIDE = named("footnote_list", "footnote_def", "code_block", "lua_block");
+
 export function canInsertFootnote(state: EditorState): boolean {
-  const { $from } = state.selection;
-  const forbidden = new Set([
-    schema.nodes.footnote_list,
-    schema.nodes.footnote_def,
-    schema.nodes.code_block,
-    schema.nodes.lua_block,
-  ]);
-  for (let d = $from.depth; d > 0; d--) {
-    if (forbidden.has($from.node(d).type)) return false;
-  }
-  return $from.parent.type.contentMatch.matchType(schema.nodes.footnote_ref) !== null;
+  if (ancestorAt(state, NO_FOOTNOTE_INSIDE)) return false;
+  return state.selection.$from.parent.type.contentMatch.matchType(schema.nodes.footnote_ref) !== null;
 }
 
 function flashElement(view: EditorView | undefined, prefix: string, id: string) {
   if (!view) return;
   const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"');
   requestAnimationFrame(() => {
-    const el = view.dom.querySelector(`${prefix}[data-fn-id="${escaped}"]`);
-    if (!el) return;
-    el.classList.remove("footnote-flash");
-    void (el as HTMLElement).offsetWidth;
-    el.classList.add("footnote-flash");
+    const target = view.dom.querySelector<HTMLElement>(`${prefix}[data-fn-id="${escaped}"]`);
+    if (!target) return;
+    // Restart the animation: reading layout between removing and re-adding
+    // the class makes the browser treat it as a new one.
+    target.classList.remove("footnote-flash");
+    void target.offsetWidth;
+    target.classList.add("footnote-flash");
   });
+}
+
+function footnoteInfo(state: EditorState): FootnoteInfo {
+  return footnotePluginKey.getState(state)?.info ?? computeFootnotes(state.doc);
+}
+
+/// Where "jump back" from definition `id` lands: the reference it was entered
+/// from (if still there), else its first reference.
+function backTarget(state: EditorState, id: string): number | null {
+  const pluginState = footnotePluginKey.getState(state);
+  if (!pluginState) return null;
+  const { info, returnTarget } = pluginState;
+  if (returnTarget?.id === id) {
+    const node = state.doc.nodeAt(returnTarget.pos);
+    if (node?.type === schema.nodes.footnote_ref && node.attrs.id === id) return returnTarget.pos;
+  }
+  return info.refs.get(id)?.[0] ?? null;
+}
+
+/// Caret right after the reference at `refPos`.
+function jumpToRefTr(state: EditorState, refPos: number): Transaction {
+  const afterRef = Math.min(refPos + 1, state.doc.content.size);
+  return state.tr
+    .setSelection(TextSelection.near(state.doc.resolve(afterRef)))
+    .setMeta(footnotePluginKey, { setReturn: null } satisfies FootnoteMeta)
+    .scrollIntoView();
+}
+
+/// Caret at the end of the definition's last paragraph, remembering the
+/// reference at `refPos` to jump back to.
+function jumpToDefTr(state: EditorState, def: FootnoteDefInfo, refPos: number): Transaction {
+  const caretPos = def.pos + def.node.nodeSize - 2;
+  return state.tr
+    .setSelection(TextSelection.near(state.doc.resolve(caretPos), -1))
+    .setMeta(footnotePluginKey, { setReturn: { id: def.id, pos: refPos } } satisfies FootnoteMeta)
+    .scrollIntoView();
 }
 
 /** Inserts a new numbered footnote at the selection end and jumps into its definition. */
@@ -190,9 +216,8 @@ export const insertFootnote: Command = (state, dispatch, view) => {
     schema.nodes.footnote_paragraph.create(),
   );
 
-  const insertPos = state.selection.to;
-  let tr = state.tr.insert(insertPos, refNode);
-  const refPos = insertPos;
+  const refPos = state.selection.to;
+  let tr = state.tr.insert(refPos, refNode);
 
   const doc = tr.doc;
   const last = doc.lastChild;
@@ -222,47 +247,23 @@ export const insertFootnote: Command = (state, dispatch, view) => {
 export const jumpFootnote: Command = (state, dispatch, view) => {
   const pluginState = footnotePluginKey.getState(state);
   if (!pluginState) return false;
-  const { info, returnTarget } = pluginState;
 
   const inDef = footnoteDefAt(state);
   if (inDef) {
-    let targetPos: number | null = null;
-    if (returnTarget && returnTarget.id === inDef.id) {
-      const node = state.doc.nodeAt(returnTarget.pos);
-      if (node && node.type === schema.nodes.footnote_ref && node.attrs.id === inDef.id) {
-        targetPos = returnTarget.pos;
-      }
-    }
-    if (targetPos === null) {
-      const refs = info.refs.get(inDef.id);
-      if (refs && refs.length > 0) targetPos = refs[0];
-    }
-    if (targetPos === null) return false;
+    const refPos = backTarget(state, inDef.id);
+    if (refPos === null) return false;
     if (!dispatch) return true;
-
-    const afterRef = Math.min(targetPos + 1, state.doc.content.size);
-    const tr = state.tr
-      .setSelection(TextSelection.near(state.doc.resolve(afterRef)))
-      .setMeta(footnotePluginKey, { setReturn: null } satisfies FootnoteMeta)
-      .scrollIntoView();
-    dispatch(tr);
+    dispatch(jumpToRefTr(state, refPos));
     flashElement(view, "sup.footnote-ref", inDef.id);
     return true;
   }
 
   const nearRef = footnoteRefNearSelection(state);
   if (nearRef) {
-    const def = info.defs.get(nearRef.id);
+    const def = pluginState.info.defs.get(nearRef.id);
     if (!def) return false;
     if (!dispatch) return true;
-
-    // Caret at end of the definition's last paragraph.
-    const caretPos = def.pos + def.node.nodeSize - 2;
-    const tr = state.tr
-      .setSelection(TextSelection.near(state.doc.resolve(caretPos), -1))
-      .setMeta(footnotePluginKey, { setReturn: { id: nearRef.id, pos: nearRef.pos } } satisfies FootnoteMeta)
-      .scrollIntoView();
-    dispatch(tr);
+    dispatch(jumpToDefTr(state, def, nearRef.pos));
     flashElement(view, ".footnote-def", nearRef.id);
     return true;
   }
@@ -324,41 +325,17 @@ export function deleteFootnoteById(view: EditorView, id: string) {
 }
 
 function jumpToDefFromView(view: EditorView, id: string, refPos: number) {
-  const info = computeFootnotes(view.state.doc);
-  const def = info.defs.get(id);
+  const def = computeFootnotes(view.state.doc).defs.get(id);
   if (!def) return;
-  const caretPos = def.pos + def.node.nodeSize - 2;
-  const tr = view.state.tr
-    .setSelection(TextSelection.near(view.state.doc.resolve(caretPos), -1))
-    .setMeta(footnotePluginKey, { setReturn: { id, pos: refPos } } satisfies FootnoteMeta)
-    .scrollIntoView();
-  view.dispatch(tr);
+  view.dispatch(jumpToDefTr(view.state, def, refPos));
   view.focus();
   flashElement(view, ".footnote-def", id);
 }
 
 function jumpBackFromView(view: EditorView, id: string) {
-  const pluginState = footnotePluginKey.getState(view.state);
-  if (!pluginState) return;
-  const { info, returnTarget } = pluginState;
-  let targetPos: number | null = null;
-  if (returnTarget && returnTarget.id === id) {
-    const node = view.state.doc.nodeAt(returnTarget.pos);
-    if (node && node.type === schema.nodes.footnote_ref && node.attrs.id === id) {
-      targetPos = returnTarget.pos;
-    }
-  }
-  if (targetPos === null) {
-    const refs = info.refs.get(id);
-    if (refs && refs.length > 0) targetPos = refs[0];
-  }
-  if (targetPos === null) return;
-  const afterRef = Math.min(targetPos + 1, view.state.doc.content.size);
-  const tr = view.state.tr
-    .setSelection(TextSelection.near(view.state.doc.resolve(afterRef)))
-    .setMeta(footnotePluginKey, { setReturn: null } satisfies FootnoteMeta)
-    .scrollIntoView();
-  view.dispatch(tr);
+  const refPos = backTarget(view.state, id);
+  if (refPos === null) return;
+  view.dispatch(jumpToRefTr(view.state, refPos));
   view.focus();
   flashElement(view, "sup.footnote-ref", id);
 }
@@ -389,22 +366,40 @@ function syncDefDom(dom: HTMLElement, id: string, info: FootnoteInfo) {
   if (back) back.hidden = orphan;
 }
 
+/// Runs `action` on a primary-button press without moving the editor selection.
+function onPrimaryMouseDown(target: HTMLElement, action: () => void) {
+  target.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    action();
+  });
+}
+
+/// A definition action button; a primary press keeps the editor selection.
+function defButton(className: string, text: string, title: string, action: () => void): HTMLButtonElement {
+  const btn = button(className, text);
+  btn.title = title;
+  btn.addEventListener("mousedown", (e) => {
+    if (e.button === 0) e.preventDefault();
+  });
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    action();
+  });
+  return btn;
+}
+
 export function createFootnoteRefView(
   node: PmNode,
   view: EditorView,
   getPos: () => number | undefined,
 ): NodeView {
   const id = node.attrs.id as string;
-  const dom = document.createElement("sup");
-  dom.className = "footnote-ref";
+  const dom = el("sup", "footnote-ref");
   dom.setAttribute("data-fn-id", id);
+  syncRefDom(dom, id, footnoteInfo(view.state));
 
-  const initInfo = footnotePluginKey.getState(view.state)?.info ?? computeFootnotes(view.state.doc);
-  syncRefDom(dom, id, initInfo);
-
-  dom.addEventListener("mousedown", (e) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
+  onPrimaryMouseDown(dom, () => {
     const pos = getPos();
     if (pos !== undefined) jumpToDefFromView(view, id, pos);
   });
@@ -418,57 +413,24 @@ export function createFootnoteRefView(
 
 export function createFootnoteDefView(node: PmNode, view: EditorView): NodeView {
   const id = node.attrs.id as string;
-  const dom = document.createElement("div");
-  dom.className = "footnote-def";
+  const dom = el("div", "footnote-def");
   dom.setAttribute("data-fn-id", id);
 
-  const marker = document.createElement("span");
-  marker.className = "footnote-def-marker";
+  const marker = el("span", "footnote-def-marker");
   marker.contentEditable = "false";
-  marker.addEventListener("mousedown", (e) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    jumpBackFromView(view, id);
-  });
+  onPrimaryMouseDown(marker, () => jumpBackFromView(view, id));
 
-  const contentDOM = document.createElement("div");
-  contentDOM.className = "footnote-def-content";
+  const contentDOM = el("div", "footnote-def-content");
 
-  const actions = document.createElement("span");
-  actions.className = "footnote-def-actions";
+  const actions = el("span", "footnote-def-actions");
   actions.contentEditable = "false";
+  actions.append(
+    defButton("footnote-def-back", "↩", `Jump back (${JUMP_HINT})`, () => jumpBackFromView(view, id)),
+    defButton("footnote-def-delete", "×", "Delete footnote", () => deleteFootnoteById(view, id)),
+  );
 
-  const backBtn = document.createElement("button");
-  backBtn.type = "button";
-  backBtn.className = "footnote-def-back";
-  backBtn.textContent = "↩";
-  backBtn.title = `Jump back (${JUMP_HINT})`;
-  backBtn.addEventListener("mousedown", (e) => {
-    if (e.button === 0) e.preventDefault();
-  });
-  backBtn.addEventListener("click", (e) => {
-    e.preventDefault();
-    jumpBackFromView(view, id);
-  });
-
-  const delBtn = document.createElement("button");
-  delBtn.type = "button";
-  delBtn.className = "footnote-def-delete";
-  delBtn.textContent = "×";
-  delBtn.title = "Delete footnote";
-  delBtn.addEventListener("mousedown", (e) => {
-    if (e.button === 0) e.preventDefault();
-  });
-  delBtn.addEventListener("click", (e) => {
-    e.preventDefault();
-    deleteFootnoteById(view, id);
-  });
-
-  actions.append(backBtn, delBtn);
   dom.append(marker, contentDOM, actions);
-
-  const initInfo = footnotePluginKey.getState(view.state)?.info ?? computeFootnotes(view.state.doc);
-  syncDefDom(dom, id, initInfo);
+  syncDefDom(dom, id, footnoteInfo(view.state));
 
   return {
     dom,
@@ -600,14 +562,14 @@ export function footnotePlugins(): Plugin[] {
           const cur = footnotePluginKey.getState(view.state)?.info;
           const prev = footnotePluginKey.getState(prevState)?.info;
           if (!cur || cur === prev) return;
-          view.dom.querySelectorAll<HTMLElement>("sup.footnote-ref[data-fn-id]").forEach((el) => {
-            const id = el.getAttribute("data-fn-id");
-            if (id) syncRefDom(el, id, cur);
-          });
-          view.dom.querySelectorAll<HTMLElement>("div.footnote-def[data-fn-id]").forEach((el) => {
-            const id = el.getAttribute("data-fn-id");
-            if (id) syncDefDom(el, id, cur);
-          });
+          // Numbers depend on the whole document, so every node view re-syncs.
+          const syncAll = (selector: string, sync: typeof syncRefDom) =>
+            view.dom.querySelectorAll<HTMLElement>(selector).forEach((dom) => {
+              const id = dom.getAttribute("data-fn-id");
+              if (id) sync(dom, id, cur);
+            });
+          syncAll("sup.footnote-ref[data-fn-id]", syncRefDom);
+          syncAll("div.footnote-def[data-fn-id]", syncDefDom);
         },
       };
     },

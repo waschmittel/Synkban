@@ -9,9 +9,19 @@ import { GapCursor } from "prosemirror-gapcursor";
 import type { Node as PmNode } from "prosemirror-model";
 import { TextSelection, type Command, type EditorState } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
-import { openFloatingPopup, type FloatingPopupHandle } from "./floatingPopup";
-import { menuNav, navKey } from "./menuNav";
-import { tip } from "./platform";
+import { button, el, keepEditorFocus } from "./editorDom";
+import { menuNav } from "./menuNav";
+import { enclosingNode, gapAccepts, insertWithCaret, type FoundNode } from "./pmHelpers";
+import {
+  isMenuCommandKey,
+  menuElement,
+  menuFoot,
+  menuIcon,
+  menuItem,
+  menuSeparator,
+  popupSlot,
+  type PopupPoint,
+} from "./popupMenu";
 import { schema, type AlertKind } from "./schema";
 import { ICONS, svg } from "./tableIcons";
 
@@ -75,25 +85,14 @@ function octiconSvg(path: string, size = 15): string {
 }
 
 /// Returns the enclosing `alert` node when the entire selection is inside it.
-export function alertAt(state: EditorState): { node: PmNode; pos: number; depth: number } | null {
-  const { $from, $to } = state.selection;
-  const maxDepth = Math.min($from.depth, $to.depth);
-  for (let d = maxDepth; d > 0; d--) {
-    const node = $from.node(d);
-    if (node.type === alertType && $from.before(d) === $to.before(d)) {
-      return { node, pos: $from.before(d), depth: d };
-    }
-  }
-  return null;
+export function alertAt(state: EditorState): FoundNode | null {
+  return enclosingNode(state, (node) => node.type === alertType);
 }
 
 /// True when an alert can be inserted here or an existing alert can be modified.
 export function canInsertAlert(state: EditorState): boolean {
   if (alertAt(state)) return true;
-  if (state.selection instanceof GapCursor) {
-    const { $from } = state.selection;
-    return $from.parent.canReplaceWith($from.index(), $from.index(), alertType);
-  }
+  if (state.selection instanceof GapCursor) return gapAccepts(state.selection, alertType);
   return wrapIn(alertType, { kind: "note" })(state);
 }
 
@@ -108,14 +107,11 @@ export function setAlertKind(kind: AlertKind): Command {
       return true;
     }
     if (state.selection instanceof GapCursor) {
-      const { $from } = state.selection;
-      if (!$from.parent.canReplaceWith($from.index(), $from.index(), alertType)) return false;
+      if (!gapAccepts(state.selection, alertType)) return false;
       if (dispatch) {
-        const pos = $from.pos;
-        const node = alertType.create({ kind }, [state.schema.nodes.paragraph.create()]);
-        const tr = state.tr.insert(pos, node);
-        tr.setSelection(TextSelection.create(tr.doc, pos + 2));
-        dispatch(tr.scrollIntoView());
+        const alert = alertType.create({ kind }, [state.schema.nodes.paragraph.create()]);
+        // Caret into the alert's first paragraph.
+        dispatch(insertWithCaret(state.tr, state.selection.from, alert, 2).scrollIntoView());
       }
       return true;
     }
@@ -137,6 +133,12 @@ export const removeAlert: Command = (state, dispatch) => {
   return true;
 };
 
+/// Moves the caret into the alert at `pos` unless the selection already is in it.
+function selectAlert(view: EditorView, pos: number) {
+  if (alertAt(view.state)?.pos === pos) return;
+  view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos + 1))));
+}
+
 /// ProseMirror NodeView for `alert`: renders a non-editable colored header
 /// (Octicon + label; click to change kind or remove) above the editable body.
 export function createAlertView(
@@ -146,32 +148,22 @@ export function createAlertView(
 ): NodeView {
   let node = initialNode;
 
-  const dom = document.createElement("div");
-  dom.className = "editor-alert";
+  const dom = el("div", "editor-alert");
   dom.setAttribute("role", "note");
 
-  const header = document.createElement("div");
-  header.className = "editor-alert-header";
+  const header = el("div", "editor-alert-header");
   header.contentEditable = "false";
 
-  const badge = document.createElement("button");
-  badge.type = "button";
-  badge.className = "editor-alert-badge";
+  const badge = button("editor-alert-badge");
   badge.title = "Change alert type";
 
-  const iconEl = document.createElement("span");
-  iconEl.className = "editor-alert-icon";
+  const iconEl = el("span", "editor-alert-icon");
   iconEl.setAttribute("aria-hidden", "true");
-
-  const titleEl = document.createElement("span");
-  titleEl.className = "editor-alert-title";
-
+  const titleEl = el("span", "editor-alert-title");
   badge.append(iconEl, titleEl);
   header.appendChild(badge);
 
-  const body = document.createElement("div");
-  body.className = "editor-alert-body";
-
+  const body = el("div", "editor-alert-body");
   dom.append(header, body);
 
   const sync = (n: PmNode) => {
@@ -182,18 +174,12 @@ export function createAlertView(
   };
   sync(node);
 
-  badge.addEventListener("mousedown", (e) => e.preventDefault());
+  keepEditorFocus(badge);
   badge.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
     const pos = getPos();
-    if (typeof pos === "number") {
-      const cur = alertAt(view.state);
-      if (!cur || cur.pos !== pos) {
-        const $inside = view.state.doc.resolve(pos + 1);
-        view.dispatch(view.state.tr.setSelection(TextSelection.near($inside)));
-      }
-    }
+    if (typeof pos === "number") selectAlert(view, pos);
     view.focus();
     const r = badge.getBoundingClientRect();
     openAlertPicker(view, { at: { x: r.left, y: r.bottom } });
@@ -217,25 +203,19 @@ export function createAlertView(
   };
 }
 
-let close: (() => void) | null = null;
+const pickerSlot = popupSlot();
 
 export interface AlertPickerOptions {
-  at?: { x: number; y: number };
+  at?: PopupPoint;
 }
 
 /// Opens the alert kind picker anchored at the caret (or `opts.at`),
 /// or closes it if already open.
 export function openAlertPicker(view: EditorView, opts: AlertPickerOptions = {}): void {
-  if (close) {
-    close();
-    return;
-  }
+  if (pickerSlot.closeOpen()) return;
   if (!canInsertAlert(view.state)) return;
 
-  const menu = document.createElement("div");
-  menu.className = "table-menu alert-menu";
-  menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", "Alert");
+  const menu = menuElement("table-menu alert-menu", "Alert");
   const nav = menuNav(menu);
 
   const existing = alertAt(view.state);
@@ -243,107 +223,48 @@ export function openAlertPicker(view: EditorView, opts: AlertPickerOptions = {})
 
   const run = (cmd: Command) => {
     if (!cmd(view.state, view.dispatch, view)) return;
-    dispose();
+    popup.dispose();
   };
 
   for (const a of ALERT_KINDS) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "table-menu-item alert-menu-item";
-    const on = currentKind === a.id;
-    btn.setAttribute("role", "menuitemcheckbox");
-    btn.setAttribute("aria-checked", String(on));
-    btn.classList.toggle("table-menu-item--active", on);
-    btn.dataset.alertKind = a.id;
-    btn.title = tip(a.label, a.key);
-    btn.addEventListener("mousedown", (e) => e.preventDefault());
-    btn.addEventListener("click", () => run(setAlertKind(a.id)));
-
-    const icon = document.createElement("span");
-    icon.className = "table-menu-icon alert-menu-icon";
+    const icon = menuIcon(octiconSvg(a.octicon, 15), "table-menu-icon alert-menu-icon");
     icon.dataset.alert = a.id;
-    icon.setAttribute("aria-hidden", "true");
-    icon.innerHTML = octiconSvg(a.octicon, 15);
-
-    const text = document.createElement("span");
-    text.className = "table-menu-label";
-    text.textContent = a.label;
-
-    const kbd = document.createElement("kbd");
-    kbd.textContent = a.key;
-
-    btn.append(icon, text, kbd);
+    const btn = menuItem({
+      label: a.label,
+      hint: a.key,
+      icon,
+      checked: currentKind === a.id,
+      className: "alert-menu-item",
+      onClick: () => run(setAlertKind(a.id)),
+    });
+    btn.dataset.alertKind = a.id;
     menu.appendChild(btn);
   }
 
   if (existing) {
-    const sep = document.createElement("div");
-    sep.className = "table-menu-sep";
-    sep.setAttribute("role", "separator");
-    menu.appendChild(sep);
-
-    const rmBtn = document.createElement("button");
-    rmBtn.type = "button";
-    rmBtn.className = "table-menu-item table-menu-item--danger";
-    rmBtn.setAttribute("role", "menuitem");
+    const rmBtn = menuItem({
+      label: "Remove alert",
+      hint: "X",
+      icon: menuIcon(svg(ICONS.deleteTable)),
+      danger: true,
+      onClick: () => run(removeAlert),
+    });
     rmBtn.dataset.alertRemove = "";
-    rmBtn.title = tip("Remove alert", "X");
-    rmBtn.addEventListener("mousedown", (e) => e.preventDefault());
-    rmBtn.addEventListener("click", () => run(removeAlert));
-
-    const rmIcon = document.createElement("span");
-    rmIcon.className = "table-menu-icon";
-    rmIcon.setAttribute("aria-hidden", "true");
-    rmIcon.innerHTML = svg(ICONS.deleteTable);
-
-    const rmLabel = document.createElement("span");
-    rmLabel.className = "table-menu-label";
-    rmLabel.textContent = "Remove alert";
-
-    const rmKbd = document.createElement("kbd");
-    rmKbd.textContent = "X";
-
-    rmBtn.append(rmIcon, rmLabel, rmKbd);
-    menu.appendChild(rmBtn);
+    menu.append(menuSeparator(), rmBtn);
   }
 
-  const foot = document.createElement("div");
-  foot.className = "table-menu-foot";
-  foot.textContent = existing ? "N T I W C kind · X remove · Esc" : "N T I W C kind · Esc to close";
-  menu.appendChild(foot);
+  menu.appendChild(menuFoot(existing ? "N T I W C kind · X remove · Esc" : "N T I W C kind · Esc to close"));
 
-  let popup: FloatingPopupHandle | null = null;
-  function dispose() {
-    popup?.dispose();
-  }
-  close = dispose;
-
-  popup = openFloatingPopup({
+  const popup = pickerSlot.open(view, {
     el: menu,
-    container: view.dom.parentElement ?? document.body,
-    anchor: () =>
-      opts.at
-        ? { left: opts.at.x, top: opts.at.y, bottom: opts.at.y }
-        : view.coordsAtPos(view.state.selection.head),
+    at: opts.at,
     ignoreOutside: (t) => !!t?.closest(".insert-alert-btn, .editor-alert-badge"),
     onKey(e) {
-      if (!view.dom.isConnected) return dispose();
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === "Escape") return dispose();
-      if (e.key === "Enter") return void (nav.activate() || dispose());
-      if (navKey(nav, e)) return;
+      if (!isMenuCommandKey(e, nav, popup.dispose)) return;
       const ch = e.key.toLowerCase();
       if (existing && ch === "x") return run(removeAlert);
       const hit = ALERT_KINDS.find((a) => a.key.toLowerCase() === ch);
       if (hit) run(setAlertKind(hit.id));
-    },
-    onClose() {
-      popup = null;
-      if (close === dispose) close = null;
-      view.focus();
     },
   });
   nav.edge(false);

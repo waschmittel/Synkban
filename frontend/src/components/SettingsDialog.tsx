@@ -167,44 +167,18 @@ export default function SettingsDialog(props: Props) {
     })
   );
 
-  const StartupChoice = (p: {
-    value: "overview" | "last";
-    title: string;
-    desc: string;
-  }) => (
-    <label
-      class="settings-choice"
-      classList={{ "settings-choice--selected": startupView() === p.value }}
-    >
-      <input
-        type="radio"
-        name="startup-view"
-        checked={startupView() === p.value}
-        onChange={() => setStagedStartup(p.value)}
-      />
-      <span class="settings-choice-text">
-        <span class="settings-choice-title">{p.title}</span>
-        <span class="settings-choice-desc">{p.desc}</span>
-      </span>
-    </label>
+  const StartupChoice = (p: { value: "overview" | "last"; title: string; desc: string }) => (
+    <Choice
+      name="startup-view"
+      checked={startupView() === p.value}
+      onSelect={() => setStagedStartup(p.value)}
+      title={p.title}
+      desc={p.desc}
+    />
   );
 
   const ThemeChoice = (p: { value: Theme; title: string; desc: string }) => (
-    <label
-      class="settings-choice"
-      classList={{ "settings-choice--selected": theme() === p.value }}
-    >
-      <input
-        type="radio"
-        name="theme-mode"
-        checked={theme() === p.value}
-        onChange={() => previewTheme(p.value)}
-      />
-      <span class="settings-choice-text">
-        <span class="settings-choice-title">{p.title}</span>
-        <span class="settings-choice-desc">{p.desc}</span>
-      </span>
-    </label>
+    <Choice name="theme-mode" checked={theme() === p.value} onSelect={() => previewTheme(p.value)} title={p.title} desc={p.desc} />
   );
 
   const ScheduleChoice = (p: { value: MirrorSchedule; label: string }) => {
@@ -330,9 +304,7 @@ export default function SettingsDialog(props: Props) {
                 }
               >
                 <div class="settings-path" title={dataDir()}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                  </svg>
+                  <FolderIcon />
                   <code>{dataDir()}</code>
                 </div>
                 <div class="settings-path-actions">
@@ -372,9 +344,7 @@ export default function SettingsDialog(props: Props) {
                   deleted items are also removed from the mirror.
                 </p>
                 <div class="settings-path" title={mirrorDir() ?? undefined}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                  </svg>
+                  <FolderIcon />
                   <code classList={{ "settings-path-placeholder": !mirrorDir() }}>
                     {mirrorDir() ?? "No folder selected"}
                   </code>
@@ -445,3 +415,22 @@ export default function SettingsDialog(props: Props) {
     </dialog>
   );
 }
+
+/// A radio option with a title and a one-line description.
+function Choice(props: { name: string; checked: boolean; onSelect: () => void; title: string; desc: string }) {
+  return (
+    <label class="settings-choice" classList={{ "settings-choice--selected": props.checked }}>
+      <input type="radio" name={props.name} checked={props.checked} onChange={() => props.onSelect()} />
+      <span class="settings-choice-text">
+        <span class="settings-choice-title">{props.title}</span>
+        <span class="settings-choice-desc">{props.desc}</span>
+      </span>
+    </label>
+  );
+}
+
+const FolderIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+  </svg>
+);

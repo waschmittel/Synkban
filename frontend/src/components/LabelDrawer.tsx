@@ -27,17 +27,20 @@ export default function LabelDrawer(props: Props) {
   const [colorPickerId, setColorPickerId] = createSignal<string | null>(null);
   const [previewColor, setPreviewColor] = createSignal<string | null>(null);
 
+  const resetColorPicker = () => {
+    setColorPickerId(null);
+    setPreviewColor(null);
+  };
+
   createEffect(() => {
     if (!props.open) {
-      setColorPickerId(null);
-      setPreviewColor(null);
+      resetColorPicker();
       setEditingId(null);
     }
   });
 
   const startEdit = (id: string, currentName: string) => {
-    setColorPickerId(null);
-    setPreviewColor(null);
+    resetColorPicker();
     setEditingId(id);
     setEditingName(currentName);
   };
@@ -56,20 +59,15 @@ export default function LabelDrawer(props: Props) {
   };
 
   const closeColorPicker = (id: string) => {
-    setColorPickerId(null);
-    setPreviewColor(null);
+    resetColorPicker();
     requestAnimationFrame(() =>
       document.querySelector<HTMLElement>(`.label-drawer-item[data-label-id="${id}"] .label-drawer-swatch`)?.focus(),
     );
   };
 
   const selectColor = (id: string, color: string, close = true) => {
-    if (close) {
-      setPreviewColor(null);
-      setColorPickerId(null);
-    } else {
-      setPreviewColor(color);
-    }
+    if (close) resetColorPicker();
+    else setPreviewColor(color);
     props.onChangeColor(id, color);
   };
 
@@ -276,21 +274,21 @@ export default function LabelDrawer(props: Props) {
                   >
                     <div class="label-color-presets">
                       <For each={LABEL_PRESET_COLORS}>
-                        {(preset) => (
-                          <button
-                            type="button"
-                            class="label-color-preset"
-                            classList={{
-                              "label-color-preset--active":
-                                label.color.toLowerCase() === preset.hex.toLowerCase(),
-                            }}
-                            style={{ "background-color": preset.hex }}
-                            title={preset.name}
-                            aria-label={preset.name}
-                            aria-pressed={label.color.toLowerCase() === preset.hex.toLowerCase()}
-                            onClick={() => selectColor(label.id, preset.hex)}
-                          />
-                        )}
+                        {(preset) => {
+                          const active = () => label.color.toLowerCase() === preset.hex.toLowerCase();
+                          return (
+                            <button
+                              type="button"
+                              class="label-color-preset"
+                              classList={{ "label-color-preset--active": active() }}
+                              style={{ "background-color": preset.hex }}
+                              title={preset.name}
+                              aria-label={preset.name}
+                              aria-pressed={active()}
+                              onClick={() => selectColor(label.id, preset.hex)}
+                            />
+                          );
+                        }}
                       </For>
                     </div>
                     <label class="label-color-custom">

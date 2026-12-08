@@ -57,14 +57,9 @@ fn load_state_inner(dir: &Path) -> MirrorState {
 
 fn save_state_inner(dir: &Path, state: &MirrorState) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let path = dir.join(STATE_FILE);
-    let tmp = dir.join(format!(".{STATE_FILE}.{}.tmp", uuid::Uuid::new_v4()));
     let bytes = serde_json::to_vec_pretty(state)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, &path).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    crate::store::io::write_atomic(&dir.join(STATE_FILE), &bytes)
 }
 
 fn update_state(mutate: impl FnOnce(&mut MirrorState)) {
@@ -161,9 +156,11 @@ pub fn run_configured_mirror(data_dir: &Path) -> Result<MirrorStatus, AppError> 
 
 /// True when the configured schedule (`daily` / `weekly`) is due to run now.
 pub fn is_schedule_due(schedule: &str, now: u64) -> bool {
-    let interval_ms: u64 = match schedule {
-        "daily" => 24 * 60 * 60 * 1000,
-        "weekly" => 7 * 24 * 60 * 60 * 1000,
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    const RETRY_BACKOFF_MS: u64 = 15 * 60 * 1000;
+    let interval_ms = match schedule {
+        "daily" => DAY_MS,
+        "weekly" => 7 * DAY_MS,
         _ => return false,
     };
     let status = load_status();
@@ -180,7 +177,7 @@ pub fn is_schedule_due(schedule: &str, now: u64) -> bool {
     if status.last_error.is_some() {
         return status
             .last_attempt_at
-            .is_none_or(|a| now.saturating_sub(a) >= 15 * 60 * 1000);
+            .is_none_or(|a| now.saturating_sub(a) >= RETRY_BACKOFF_MS);
     }
     true
 }

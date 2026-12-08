@@ -10,7 +10,7 @@ const MAX_MEMORY_BYTES = 16 * 1024 * 1024;
 export const LUA_TIMEOUT_MSG = "Execution timed out (1.5s limit)";
 
 /// Deterministic 32-bit FNV-1a hex hash over UTF-16 code units.
-/// Matches `backend/src/pdf.rs::fnv1a_32_hex` so stale-output detection agrees
+/// Matches `backend/src/pdf/code.rs::fnv1a_32_hex` so stale-output detection agrees
 /// between the frontend editor and server-side PDF export.
 export function hashLuaCode(code: string): string {
   let h = 0x811c9dc5;

@@ -11,6 +11,13 @@ pub enum AppError {
     Conflict(String),
 }
 
+impl AppError {
+    /// `Io` error for content that can't be (de)serialised.
+    pub fn invalid_data(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        AppError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+}
+
 impl fmt::Display for AppError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

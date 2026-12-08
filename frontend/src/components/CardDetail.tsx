@@ -1,11 +1,11 @@
-import { onMount, onCleanup, createSignal, createMemo, createEffect, on, Show } from "solid-js";
+import { onMount, onCleanup, createSignal, createMemo, createEffect, on, Show, type ParentProps } from "solid-js";
 import { Portal } from "solid-js/web";
 import { EditorView } from "prosemirror-view";
 import { EditorState } from "prosemirror-state";
 import type { Attachment, Card, ChecklistItem, Draft, DraftContent, Label } from "../types";
 import { checklistOf, contentOf, labelsOf, normLabels, sameContent, serializeChecklist, serializeDoc } from "../cardContent";
 import { timeAgo } from "../timeAgo";
-import { actionError, api, errorMessage, isNetworkError, onReconnect, reportActionError } from "../api";
+import { actionError, api, errorMessage, isNetworkError, reportActionError } from "../api";
 import { createCardEditor, docFromDescription, insertImage, removeImages } from "../proseEditor";
 import {
   EMPTY_SEARCH_STATE,
@@ -18,6 +18,11 @@ import {
   type SearchState,
 } from "../editorSearch";
 import { pastedImageFiles } from "../pasteImages";
+import { createCardDraft } from "../cardDraft";
+import { addItem, moveItem, removeItem, renameItem, setAllDone, setItemDone } from "../checklist";
+import { createFileDrop } from "../fileDrop";
+import { isFileDrag } from "../dragTypes";
+import { isTypingIn } from "../boardInput";
 import { imageRefIds, stripImageRefs } from "../imageRefs";
 import { modalDialog } from "../modalDialog";
 import { handleMarkdownShortcut } from "../mdInput";
@@ -71,6 +76,35 @@ interface Props {
 
 type Content = DraftContent;
 
+/// The chosen files; clearing the input lets picking the same file again fire `change`.
+function takeFiles(input: HTMLInputElement): File[] {
+  const files = Array.from(input.files ?? []);
+  input.value = "";
+  return files;
+}
+
+/// Host for the find bar (ADR-0029), docked right under the editor's menubar.
+function createSearchSlot(editor: HTMLElement): HTMLElement {
+  const slot = document.createElement("div");
+  slot.className = "editor-search-slot";
+  const menubar = editor.querySelector(".ProseMirror-menubar");
+  if (menubar?.parentElement) menubar.after(slot);
+  else editor.prepend(slot);
+  return slot;
+}
+
+/// A notice above the card body, with one action.
+function Banner(props: ParentProps<{ class?: string; alert?: boolean; action: string; onAction: () => void }>) {
+  return (
+    <div class={props.class ? `pane-banner ${props.class}` : "pane-banner"} role={props.alert ? "alert" : "status"}>
+      <span>{props.children}</span>
+      <button type="button" class="btn btn-sm" onClick={() => props.onAction()}>
+        {props.action}
+      </button>
+    </div>
+  );
+}
+
 export default function CardDetail(props: Props) {
   const pane = props.variant === "pane";
   let editorRef!: HTMLDivElement;
@@ -107,52 +141,9 @@ export default function CardDetail(props: Props) {
   const dirty = createMemo(() => !sameContent(current(), base()));
   const titleValid = () => title().trim().length > 0;
 
-  // --- Draft: kept while dirty, so closing the app loses nothing (ADR-0024) ---
-  const cardId = props.card.id;
-  const boardId = props.boardId;
-  let draftTimer: ReturnType<typeof setTimeout> | undefined;
-  let draftStored = !!draft;
-  let unmounted = false;
-  const storeDraft = (keepalive = false) => {
-    if (!boardId) return;
-    api
-      .saveDraft({ card_id: cardId, board_id: boardId, base: base(), draft: current(), saved_at: Date.now() }, keepalive)
-      .then(() => {
-        if (!unmounted) draftStored = true;
-      })
-      .catch(() => {});
-  };
-  const dropDraft = () => {
-    if (!draftStored) return;
-    draftStored = false;
-    api.deleteDraft(cardId).catch(() => {});
-  };
-  createEffect(() => {
-    const d = dirty();
-    current();
-    base();
-    clearTimeout(draftTimer);
-    draftTimer = setTimeout(() => (d ? storeDraft() : dropDraft()), 300);
-  });
+  createCardDraft({ cardId: props.card.id, boardId: props.boardId, base, current, dirty, restored: !!draft });
   createEffect(() => !dirty() && setRestoredAt(null));
-  // Unloading: send the pending draft now. (No cleanup runs then, so the
-  // draft survives; an in-app close below means it was saved or discarded.)
-  const onPageHide = () => {
-    if (!dirty()) return;
-    clearTimeout(draftTimer);
-    storeDraft(true);
-  };
-  window.addEventListener("pagehide", onPageHide);
-  const stopDraftReconnect = onReconnect(() => {
-    if (!unmounted && dirty()) storeDraft();
-  });
-  onCleanup(() => {
-    unmounted = true;
-    stopDraftReconnect();
-    window.removeEventListener("pagehide", onPageHide);
-    clearTimeout(draftTimer);
-    dropDraft();
-  });
+
   /// Empty checklist/attachments collapse into "+ Checklist" / "+ Attachment".
   const [checklistOpen, setChecklistOpen] = createSignal(false);
   const showChecklist = () => checklistOpen() || checklist().length > 0;
@@ -177,8 +168,8 @@ export default function CardDetail(props: Props) {
   const [deleteAtt, setDeleteAtt] = createSignal<Attachment | null>(null);
   /// Attachments the description shows inline (live, from the editor).
   const referenced = createMemo(() => imageRefIds(description()));
-  const [draggingFile, setDraggingFile] = createSignal(false);
-  let dragCounter = 0;
+  /// A dialog of its own is open on top: it owns Escape and the keyboard.
+  const childDialogOpen = () => showUnsavedDialog() || showHistory() || showExport() || !!deleteAtt();
   const [searchState, setSearchState] = createSignal<SearchState>(EMPTY_SEARCH_STATE);
   const [searchFocusReq, setSearchFocusReq] = createSignal<{ seq: number; target: "find" | "replace" }>({
     seq: 0,
@@ -186,10 +177,18 @@ export default function CardDetail(props: Props) {
   });
   const [searchHost, setSearchHost] = createSignal<HTMLElement | null>(null);
 
+  const requestSearchFocus = (target: "find" | "replace") =>
+    setSearchFocusReq((prev) => ({ seq: prev.seq + 1, target }));
   const triggerSearch = (replace?: boolean) => {
     if (!view) return;
     openSearch(view, { replace });
-    setSearchFocusReq((prev) => ({ seq: prev.seq + 1, target: replace ? "replace" : "find" }));
+    requestSearchFocus(replace ? "replace" : "find");
+  };
+  const toggleReplace = () => {
+    if (!view) return;
+    const next = !searchState().replaceOpen;
+    updateSearch(view, { replaceOpen: next });
+    if (next) requestSearchFocus("replace");
   };
 
   onMount(() => {
@@ -203,8 +202,7 @@ export default function CardDetail(props: Props) {
       copyAttachment: async (from, id) => {
         try {
           const att = await api.copyAttachment(props.card.id, from, id);
-          setAttachments((prev) => [...prev.filter((a) => a.id !== att.id), att]);
-          props.onAttachmentsChanged?.();
+          addAttachment(att);
           return att;
         } catch (err) {
           if (isNetworkError(err)) {
@@ -220,16 +218,11 @@ export default function CardDetail(props: Props) {
       onSearchStateChange: setSearchState,
       onOpenSearch: () => triggerSearch(),
     });
-    const slot = document.createElement("div");
-    slot.className = "editor-search-slot";
-    const menubar = editorRef.querySelector(".ProseMirror-menubar");
-    if (menubar?.parentElement) menubar.after(slot);
-    else editorRef.prepend(slot);
-    setSearchHost(slot);
+    setSearchHost(createSearchSlot(editorRef));
     props.control?.({ dirty, confirmLeave, focusDescription: () => view?.focus(), leave: () => guardedClose() });
-    // Board.tsx dispatches this when its global Escape handler fires while the
-    // modal is open but focus is outside it (e.g. on <body>) — route through
-    // the dirty guard instead of closing unconditionally.
+    // The board keymap (`board/boardShortcuts.ts`) dispatches this when Escape
+    // fires while the modal is open but focus is outside it (e.g. on <body>) —
+    // route through the dirty guard instead of closing unconditionally.
     document.addEventListener("request-card-close", handleCloseRequest);
   });
 
@@ -318,7 +311,7 @@ export default function CardDetail(props: Props) {
 
   const handleCloseRequest = () => {
     if (pane) return;
-    if (showUnsavedDialog() || showHistory() || showExport() || deleteAtt()) return;
+    if (childDialogOpen()) return;
     if (previewAtt()) {
       setPreviewAtt(null);
       return;
@@ -351,13 +344,18 @@ export default function CardDetail(props: Props) {
 
   // --- Attachments ---
 
+  /// Adds (or replaces) one the server just stored.
+  const addAttachment = (att: Attachment) => {
+    setAttachments((prev) => [...prev.filter((a) => a.id !== att.id), att]);
+    props.onAttachmentsChanged?.();
+  };
+
   const uploadFile = async (file: File): Promise<Attachment | undefined> => {
     setDetailError(null);
     setUploads((n) => n + 1);
     try {
       const att = await api.uploadAttachment(props.card.id, file);
-      setAttachments((prev) => [...prev.filter((a) => a.id !== att.id), att]);
-      props.onAttachmentsChanged?.();
+      addAttachment(att);
       return att;
     } catch (err) {
       setDetailError(`Upload failed: ${errorMessage(err)}`);
@@ -365,6 +363,11 @@ export default function CardDetail(props: Props) {
     } finally {
       setUploads((n) => n - 1);
     }
+  };
+
+  /// Plain attachments, uploaded in parallel.
+  const uploadAll = (files: File[]) => {
+    for (const file of files) uploadFile(file);
   };
 
   /// Uploaded/pasted images become attachments; `inline` also references each one in
@@ -392,6 +395,7 @@ export default function CardDetail(props: Props) {
   const pickImages = () => {
     imageInputRef?.click();
   };
+  const pickAttachments = () => attachmentInputRef?.click();
 
   /// Asks first when the description shows the attachment inline.
   const requestDelete = (att: Attachment) => {
@@ -415,84 +419,22 @@ export default function CardDetail(props: Props) {
     }
   };
 
-  // --- Checklist ---
-  // Checklist is card content: edits live in the local signal, feed the dirty
-  // memo, and persist as part of the card Save (UpdateCard.checklist). New item
-  // IDs are generated client-side; the backend stores the array as-is.
-
-  const handleAddChecklistItem = (text: string) => {
-    setChecklist((prev) => [...prev, { id: crypto.randomUUID(), text, done: false }]);
-  };
-
-  const handleToggleChecklistItem = (itemId: string, done: boolean) => {
-    setChecklist((prev) => prev.map((i) => (i.id === itemId ? { ...i, done } : i)));
-  };
-
-  const handleRenameChecklistItem = (itemId: string, text: string) => {
-    setChecklist((prev) => prev.map((i) => (i.id === itemId ? { ...i, text } : i)));
-  };
-
-  const handleDeleteChecklistItem = (itemId: string) => {
-    setChecklist((prev) => prev.filter((i) => i.id !== itemId));
-  };
-
-  const handleMoveChecklistItem = (itemId: string, toIndex: number) => {
-    setChecklist((prev) => {
-      const from = prev.findIndex((i) => i.id === itemId);
-      if (from === -1) return prev;
-      const next = [...prev];
-      const [item] = next.splice(from, 1);
-      next.splice(Math.max(0, Math.min(toIndex, next.length)), 0, item);
-      return next;
-    });
-  };
-
-  const handleToggleAllChecklist = (done: boolean) => {
-    setChecklist((prev) => prev.map((i) => ({ ...i, done })));
-  };
-
-  // --- Modal-wide file drag/drop ---
-
   /// The pane sits on the board: card drags pass through to the list tabs.
-  const ignoreDrag = (e: DragEvent) => pane && !e.dataTransfer?.types.includes("Files");
-
-  const handleDragEnter = (e: DragEvent) => {
-    if (ignoreDrag(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter++;
-    if (e.dataTransfer?.types.includes("Files")) setDraggingFile(true);
-  };
-
-  const handleDragOver = (e: DragEvent) => {
-    if (ignoreDrag(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-  };
-
-  const handleDragLeave = (e: DragEvent) => {
-    if (ignoreDrag(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter--;
-    if (dragCounter <= 0) {
-      dragCounter = 0;
-      setDraggingFile(false);
-    }
-  };
-
-  const handleDrop = (e: DragEvent) => {
-    if (ignoreDrag(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    dragCounter = 0;
-    setDraggingFile(false);
-    const files = e.dataTransfer?.files;
-    if (!files?.length) return;
-    for (const file of Array.from(files)) uploadFile(file);
-  };
+  const fileDrop = createFileDrop({ ignore: (e) => pane && !isFileDrag(e), onFiles: uploadAll });
 
   // --- Save / close ---
+
+  /// Hands the edits to the board; false (error shown) when that failed.
+  const saveCard = async (desc: string): Promise<boolean> => {
+    try {
+      await props.onSave(props.card.id, title(), desc, selectedLabelIds(), dueDate().trim() || null, checklist());
+      return true;
+    } catch (err) {
+      setDetailError(`Could not save card: ${errorMessage(err)}`);
+      reportActionError(err, "Could not save card");
+      return false;
+    }
+  };
 
   const runSave = async (): Promise<boolean> => {
     if (!view) return false;
@@ -503,17 +445,7 @@ export default function CardDetail(props: Props) {
     }
     setDetailError(null);
     const desc = serializeDoc(view.state.doc);
-    const dd = dueDate().trim();
-    if (!pane) {
-      try {
-        await props.onSave(props.card.id, title(), desc, selectedLabelIds(), dd || null, checklist());
-        return true;
-      } catch (err) {
-        setDetailError(`Could not save card: ${errorMessage(err)}`);
-        reportActionError(err, "Could not save card");
-        return false;
-      }
-    }
+    if (!pane) return saveCard(desc);
     if (props.removed && !(await props.onRestore?.())) {
       setDetailError(actionError() ?? "Could not restore card.");
       return false;
@@ -521,15 +453,11 @@ export default function CardDetail(props: Props) {
     const snapshot = { ...current(), description: desc };
     saving = snapshot;
     try {
-      await props.onSave(props.card.id, title(), desc, selectedLabelIds(), dd || null, checklist());
+      if (!(await saveCard(desc))) return false;
       setBase(snapshot);
       setConflict(null);
       setSavedAt(new Date().toTimeString().slice(0, 5));
       return true;
-    } catch (err) {
-      setDetailError(`Could not save card: ${errorMessage(err)}`);
-      reportActionError(err, "Could not save card");
-      return false;
     } finally {
       saving = null;
     }
@@ -576,10 +504,37 @@ export default function CardDetail(props: Props) {
 
   // --- Keyboard ---
 
+  // Accelerator section-focus shortcuts. These fire regardless of focus (even
+  // while typing) since they carry a modifier; preventDefault suppresses the
+  // browser defaults (bookmark, address bar, find-next, view-source).
+  //
+  // Letter choice is constrained twice over: never a key the browser refuses
+  // to yield (T/N/W/Q/digits open tabs and windows — preventDefault does
+  // nothing), and never a text-editing key (C/V/X/A/Z/Y), which is why the
+  // checklist is L (list) and not C — that one silently ate every copy made
+  // inside the modal. G mirrors the board's `g` = labels, E its `e` = edit.
+  // History is J (journal): its natural letter H is Cmd+H (hide app) on macOS
+  // and Ctrl+H (history page) elsewhere — preventDefault can't win that.
+  // Accel+S saves — NOT Ctrl+Enter, which makes ProseMirror insert a hard
+  // break that would corrupt the description right before saving.
+  const accelActions = new Map<string, () => void>([
+    ["s", handleSave],
+    ["e", () => titleInputRef?.focus()],
+    ["g", () => focusLabels?.()],
+    ["d", () => view?.focus()],
+    ["l", openChecklist],
+    ["o", pickAttachments],
+    ["j", () => setShowHistory(true)],
+    // P (print): the browser's own print dialog is exactly what we replace.
+    ["p", startExport],
+    ["u", () => openDuePicker?.()],
+    ["f", () => triggerSearch(false)],
+  ]);
+
   const handleKeyDown = (e: KeyboardEvent) => {
     // The unsaved dialog owns the keyboard while it's open (its own handler
     // covers Enter/Escape) — don't let underlying modal shortcuts fire.
-    if (showUnsavedDialog() || showHistory() || showExport() || deleteAtt()) return;
+    if (childDialogOpen()) return;
     if (e.key === "Escape") {
       if (previewAtt()) {
         setPreviewAtt(null);
@@ -594,82 +549,18 @@ export default function CardDetail(props: Props) {
       }
       guardedClose();
     }
-    // Accelerator section-focus shortcuts. These fire regardless of focus (even
-    // while typing) since they carry a modifier; preventDefault suppresses the
-    // browser defaults (bookmark, address bar, find-next, view-source).
-    //
-    // Letter choice is constrained twice over: never a key the browser refuses
-    // to yield (T/N/W/Q/digits open tabs and windows — preventDefault does
-    // nothing), and never a text-editing key (C/V/X/A/Z/Y), which is why the
-    // checklist is L (list) and not C — that one silently ate every copy made
-    // inside the modal. G mirrors the board's `g` = labels, E its `e` = edit.
-    // History is J (journal): its natural letter H is Cmd+H (hide app) on macOS
-    // and Ctrl+H (history page) elsewhere — preventDefault can't win that.
-    // Accel+S saves — NOT Ctrl+Enter, which makes ProseMirror insert a hard
-    // break that would corrupt the description right before saving.
-    if (hasAccel(e)) {
-      const k = e.key.toLowerCase();
-      if (k === "s") {
-        e.preventDefault();
-        handleSave();
-        return;
-      }
-      if (k === "e") {
-        e.preventDefault();
-        titleInputRef?.focus();
-        return;
-      }
-      if (k === "g") {
-        e.preventDefault();
-        focusLabels?.();
-        return;
-      }
-      if (k === "d") {
-        e.preventDefault();
-        view?.focus();
-        return;
-      }
-      if (k === "l") {
-        e.preventDefault();
-        openChecklist();
-        return;
-      }
-      if (k === "o") {
-        e.preventDefault();
-        attachmentInputRef?.click();
-        return;
-      }
-      if (k === "j") {
-        e.preventDefault();
-        setShowHistory(true);
-        return;
-      }
-      // P (print): the browser's own print dialog is exactly what we replace.
-      if (k === "p") {
-        e.preventDefault();
-        startExport();
-        return;
-      }
-      if (k === "u") {
-        e.preventDefault();
-        openDuePicker?.();
-        return;
-      }
-      if (k === "f") {
-        e.preventDefault();
-        triggerSearch(false);
-        return;
-      }
+    const accelAction = hasAccel(e) ? accelActions.get(e.key.toLowerCase()) : undefined;
+    if (accelAction) {
+      e.preventDefault();
+      accelAction();
+      return;
     }
     if (hasAccelShift(e) && e.key.toLowerCase() === "h") {
       e.preventDefault();
       triggerSearch(true);
       return;
     }
-    const el = e.target as HTMLElement;
-    const isTyping =
-      el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.contentEditable === "true";
-    if (!isTyping && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === "?") {
+    if (!isTypingIn(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === "?") {
       e.preventDefault();
       props.onToggleHelp?.();
     }
@@ -691,7 +582,7 @@ export default function CardDetail(props: Props) {
   const renderInner = () => (
     <>
       <div class="modal-content" classList={{ "modal-content--pane": pane }} data-pane-card={pane ? props.card.id : undefined}>
-        <Show when={draggingFile()}>
+        <Show when={fileDrop.dragging()}>
           <div class="drop-zone-overlay">
             <div class="drop-zone-message">
               <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -743,31 +634,27 @@ export default function CardDetail(props: Props) {
         <div class="modal-body">
           <Show when={detailError()}>
             {(msg) => (
-              <div class="pane-banner pane-banner--removed detail-error-banner" role="alert">
-                <span>{msg()}</span>
-                <button type="button" class="btn btn-sm" onClick={() => setDetailError(null)}>Dismiss</button>
-              </div>
+              <Banner class="pane-banner--removed detail-error-banner" alert action="Dismiss" onAction={() => setDetailError(null)}>
+                {msg()}
+              </Banner>
             )}
           </Show>
           <Show when={pane && props.removed}>
-            <div class="pane-banner pane-banner--removed" role="status">
-              <span>This card was archived or deleted elsewhere. Your unsaved edits are kept until you leave it.</span>
-              <button class="btn btn-sm" onClick={handleSave}>Restore &amp; save</button>
-            </div>
+            <Banner class="pane-banner--removed" action="Restore & save" onAction={handleSave}>
+              This card was archived or deleted elsewhere. Your unsaved edits are kept until you leave it.
+            </Banner>
           </Show>
           <Show when={restoredAt()}>
             {(at) => (
-              <div class="pane-banner draft-banner" role="status">
-                <span>Restored your unsaved edits from {timeAgo(at())}.</span>
-                <button class="btn btn-sm" onClick={revert}>Discard</button>
-              </div>
+              <Banner class="draft-banner" action="Discard" onAction={revert}>
+                Restored your unsaved edits from {timeAgo(at())}.
+              </Banner>
             )}
           </Show>
           <Show when={pane && !props.removed && conflict()}>
-            <div class="pane-banner" role="status">
-              <span>This card was changed elsewhere while you were editing. Saving keeps your version.</span>
-              <button class="btn btn-sm" onClick={revert}>Load theirs</button>
-            </div>
+            <Banner action="Load theirs" onAction={revert}>
+              This card was changed elsewhere while you were editing. Saving keeps your version.
+            </Banner>
           </Show>
           <div class="card-meta">
             <DueDateSection value={dueDate()} onChange={setDueDate} openRef={(open) => (openDuePicker = open)} />
@@ -803,14 +690,7 @@ export default function CardDetail(props: Props) {
                     onQueryChange={(q) => view && updateSearch(view, { query: q })}
                     onToggleCase={() => view && updateSearch(view, { caseSensitive: !searchState().caseSensitive })}
                     onToggleRegex={() => view && updateSearch(view, { regex: !searchState().regex })}
-                    onToggleReplace={() => {
-                      if (!view) return;
-                      const next = !searchState().replaceOpen;
-                      updateSearch(view, { replaceOpen: next });
-                      if (next) {
-                        setSearchFocusReq((prev) => ({ seq: prev.seq + 1, target: "replace" }));
-                      }
-                    }}
+                    onToggleReplace={toggleReplace}
                     onStep={(delta) => view && stepSearch(view, delta)}
                     onReplace={(rep) => view && replaceActive(view, rep)}
                     onReplaceAll={(rep) => view && replaceAllMatches(view, rep)}
@@ -823,12 +703,12 @@ export default function CardDetail(props: Props) {
           <Show when={showChecklist()}>
             <ChecklistSection
               items={checklist()}
-              onAdd={handleAddChecklistItem}
-              onToggle={handleToggleChecklistItem}
-              onRename={handleRenameChecklistItem}
-              onDelete={handleDeleteChecklistItem}
-              onMove={handleMoveChecklistItem}
-              onToggleAll={handleToggleAllChecklist}
+              onAdd={(text) => setChecklist((l) => addItem(l, text))}
+              onToggle={(id, done) => setChecklist((l) => setItemDone(l, id, done))}
+              onRename={(id, text) => setChecklist((l) => renameItem(l, id, text))}
+              onDelete={(id) => setChecklist((l) => removeItem(l, id))}
+              onMove={(id, to) => setChecklist((l) => moveItem(l, id, to))}
+              onToggleAll={(done) => setChecklist((l) => setAllDone(l, done))}
               onIdle={() => setChecklistOpen(false)}
               addInputRef={(el) => (checklistAddRef = el)}
             />
@@ -838,7 +718,7 @@ export default function CardDetail(props: Props) {
               cardId={props.card.id}
               attachments={attachments()}
               uploading={uploading()}
-              onAdd={() => attachmentInputRef?.click()}
+              onAdd={pickAttachments}
               referenced={referenced()}
               onDelete={requestDelete}
               onPreview={setPreviewAtt}
@@ -853,7 +733,7 @@ export default function CardDetail(props: Props) {
                 </button>
               </Show>
               <Show when={!showAttachments()}>
-                <button type="button" class="detail-add-btn detail-add-attachment" title={tip("Add attachment", accel("O"))} onClick={() => attachmentInputRef?.click()}>
+                <button type="button" class="detail-add-btn detail-add-attachment" title={tip("Add attachment", accel("O"))} onClick={pickAttachments}>
                   Attachment
                 </button>
               </Show>
@@ -865,11 +745,7 @@ export default function CardDetail(props: Props) {
             class="attachment-file-input"
             hidden
             ref={(el) => (attachmentInputRef = el)}
-            onChange={(e) => {
-              const files = Array.from(e.currentTarget.files ?? []);
-              e.currentTarget.value = "";
-              for (const f of files) uploadFile(f);
-            }}
+            onChange={(e) => uploadAll(takeFiles(e.currentTarget))}
           />
           <input
             type="file"
@@ -879,9 +755,8 @@ export default function CardDetail(props: Props) {
             hidden
             ref={(el) => (imageInputRef = el)}
             onChange={(e) => {
-              const files = Array.from(e.currentTarget.files ?? []).filter((f) => f.type.startsWith("image/"));
-              e.currentTarget.value = "";
-              if (files.length) attachFiles(files);
+              const images = takeFiles(e.currentTarget).filter((f) => f.type.startsWith("image/"));
+              if (images.length) attachFiles(images);
             }}
           />
         </div>
@@ -1007,13 +882,13 @@ export default function CardDetail(props: Props) {
   return pane ? (
     <div
       class="notes-detail"
-      classList={{ "modal-overlay--drop-active": draggingFile() }}
+      classList={{ "modal-overlay--drop-active": fileDrop.dragging() }}
       onKeyDown={handleKeyDown}
       onPaste={handlePaste}
-      onDragEnter={handleDragEnter}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      onDragEnter={fileDrop.onDragEnter}
+      onDragOver={fileDrop.onDragOver}
+      onDragLeave={fileDrop.onDragLeave}
+      onDrop={fileDrop.onDrop}
     >
       {renderInner()}
     </div>
@@ -1021,14 +896,14 @@ export default function CardDetail(props: Props) {
     <dialog
       class="dialog-overlay modal-overlay"
       ref={(el) => onCleanup(modalDialog(el))}
-      classList={{ "modal-overlay--drop-active": draggingFile() }}
+      classList={{ "modal-overlay--drop-active": fileDrop.dragging() }}
       onClick={handleOverlayClick}
       onKeyDown={handleKeyDown}
       onPaste={handlePaste}
-      onDragEnter={handleDragEnter}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      onDragEnter={fileDrop.onDragEnter}
+      onDragOver={fileDrop.onDragOver}
+      onDragLeave={fileDrop.onDragLeave}
+      onDrop={fileDrop.onDrop}
     >
       {renderInner()}
     </dialog>

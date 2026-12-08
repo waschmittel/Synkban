@@ -7,16 +7,15 @@ use std::path::Path;
 use crate::errors::AppError;
 use crate::models::List;
 use crate::store::card_index::{self, CardLocation};
+use crate::store::cards::{read_card, write_card};
 use crate::store::io::{now_timestamp, read_json, remove_dir_if_empty, track, write_json};
 use crate::store::paths::*;
+use crate::store::walk;
 
 pub(crate) fn find_board_for_list(data_dir: &Path, list_id: &str) -> Result<String, AppError> {
     check_id(list_id)?;
-    for board_id in crate::store::walk::board_ids(data_dir)? {
-        if list_dir(data_dir, &board_id, list_id)
-            .join("list.json")
-            .exists()
-        {
+    for board_id in walk::board_ids(data_dir)? {
+        if list_json(data_dir, &board_id, list_id).exists() {
             return Ok(board_id);
         }
     }
@@ -25,19 +24,14 @@ pub(crate) fn find_board_for_list(data_dir: &Path, list_id: &str) -> Result<Stri
 
 pub fn create_list(data_dir: &Path, board_id: &str, title: &str) -> Result<List, AppError> {
     check_id(board_id)?;
-    if title.trim().is_empty() {
-        return Err(AppError::BadRequest("list title must not be empty".into()));
-    }
-    let board_path = board_dir(data_dir, board_id).join("board.json");
-    if !board_path.exists() {
+    check_non_empty(title, "list title")?;
+    if !board_json(data_dir, board_id).exists() {
         return Err(AppError::NotFound("Board not found".into()));
     }
 
     let id = uuid::Uuid::new_v4().to_string();
     let max_pos = max_position(data_dir, board_id)?;
-
-    let dir = list_dir(data_dir, board_id, &id);
-    fs::create_dir_all(dir.join("cards"))?;
+    fs::create_dir_all(cards_dir(data_dir, board_id, &id))?;
 
     let list = List {
         id,
@@ -47,12 +41,12 @@ pub fn create_list(data_dir: &Path, board_id: &str, title: &str) -> Result<List,
         created_at: now_timestamp(),
         collapsed: false,
     };
-    write_json(&dir.join("list.json"), &list)?;
+    write_json(&list_json(data_dir, board_id, &list.id), &list)?;
     Ok(list)
 }
 
 fn max_position(data_dir: &Path, board_id: &str) -> Result<f64, AppError> {
-    Ok(crate::store::walk::lists(data_dir, board_id)?
+    Ok(walk::lists(data_dir, board_id)?
         .iter()
         .map(|l| l.position)
         .fold(0.0, f64::max))
@@ -66,53 +60,28 @@ pub fn update_list(
     collapsed: Option<bool>,
 ) -> Result<List, AppError> {
     let board_id = find_board_for_list(data_dir, list_id)?;
-    let list_json = list_dir(data_dir, &board_id, list_id).join("list.json");
-    let mut list: List = read_json(&list_json)?;
+    let path = list_json(data_dir, &board_id, list_id);
+    let mut list: List = read_json(&path)?;
 
     if let Some(t) = title {
-        if t.trim().is_empty() {
-            return Err(AppError::BadRequest("list title must not be empty".into()));
-        }
+        check_non_empty(t, "list title")?;
         list.title = t.to_string();
     }
     if let Some(p) = position {
-        if !p.is_finite() {
-            return Err(AppError::BadRequest(
-                "position must be a finite number".into(),
-            ));
-        }
+        check_position(p)?;
         list.position = p;
     }
     if let Some(c) = collapsed {
         list.collapsed = c;
     }
-    write_json(&list_json, &list)?;
+    write_json(&path, &list)?;
     Ok(list)
 }
 
 pub fn delete_list(data_dir: &Path, list_id: &str) -> Result<(), AppError> {
     let board_id = find_board_for_list(data_dir, list_id)?;
+    let orphaned_card_ids = archive_into_orphans(data_dir, &board_id, list_id)?;
     let dir = list_dir(data_dir, &board_id, list_id);
-    let cdir = cards_dir(data_dir, &board_id, list_id);
-    let mut orphaned_card_ids: Vec<String> = Vec::new();
-    if cdir.exists() {
-        let archive_dir = archived_cards_dir(data_dir, &board_id);
-        for entry in fs::read_dir(&cdir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == "json") {
-                let mut card = crate::store::cards::read_card(&path)?;
-                card.archived = true;
-                card.archived_at = Some(now_timestamp());
-                fs::create_dir_all(&archive_dir)?;
-                crate::store::cards::write_card(
-                    &archive_dir.join(format!("{}.json", card.id)),
-                    &mut card,
-                )?;
-                orphaned_card_ids.push(card.id);
-            }
-        }
-    }
     track("deleted dir", &dir);
     fs::remove_dir_all(&dir)?;
     remove_dir_if_empty(&lists_dir(data_dir, &board_id));
@@ -125,6 +94,32 @@ pub fn delete_list(data_dir: &Path, list_id: &str) -> Result<(), AppError> {
         );
     }
     Ok(())
+}
+
+/// Copies every card of the list, archived, into `archived_cards/`; returns their ids.
+fn archive_into_orphans(
+    data_dir: &Path,
+    board_id: &str,
+    list_id: &str,
+) -> Result<Vec<String>, AppError> {
+    let cdir = cards_dir(data_dir, board_id, list_id);
+    let mut ids = Vec::new();
+    if !cdir.exists() {
+        return Ok(ids);
+    }
+    let archive_dir = archived_cards_dir(data_dir, board_id);
+    for entry in fs::read_dir(&cdir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "json") {
+            let mut card = read_card(&path)?;
+            card.archived = true;
+            card.archived_at = Some(now_timestamp());
+            fs::create_dir_all(&archive_dir)?;
+            write_card(&archive_dir.join(format!("{}.json", card.id)), &mut card)?;
+            ids.push(card.id);
+        }
+    }
+    Ok(ids)
 }
 
 #[cfg(test)]

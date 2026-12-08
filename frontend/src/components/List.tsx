@@ -6,6 +6,8 @@ import QuickAddPreview from "./QuickAddPreview";
 import { parseQuickAdd } from "../quickAdd";
 import { tip } from "../platform";
 import { focusAdjacentList } from "../listFocus";
+import { isCardDrag } from "../dragTypes";
+import RenameInput from "./RenameInput";
 
 interface Props {
   list: ListWithCards;
@@ -34,12 +36,10 @@ interface Props {
 }
 
 export default function List(props: Props) {
-  // Enter/Esc settle a rename; the blur from the input unmounting mustn't commit again.
-  let settled = false;
   const handleDragOver = (e: DragEvent) => {
-    if (!e.dataTransfer?.types.includes("application/card-id")) return;
+    if (!isCardDrag(e)) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
+    e.dataTransfer!.dropEffect = "move";
 
     const container = e.currentTarget as HTMLElement;
     const cardsContainer = container.querySelector(".cards-container")!;
@@ -74,30 +74,10 @@ export default function List(props: Props) {
 
     const allElements = Array.from(container.children);
     const idx = allElements.indexOf(placeholder);
-
-    let prevCard: HTMLElement | null = null;
-    let nextCard: HTMLElement | null = null;
-    for (let i = idx - 1; i >= 0; i--) {
-      const el = allElements[i] as HTMLElement;
-      if (el.classList.contains("card") && !el.classList.contains("dragging")) {
-        prevCard = el;
-        break;
-      }
-    }
-    for (let i = idx + 1; i < allElements.length; i++) {
-      const el = allElements[i] as HTMLElement;
-      if (el.classList.contains("card") && !el.classList.contains("dragging")) {
-        nextCard = el;
-        break;
-      }
-    }
-
-    const prevPos = prevCard
-      ? parseFloat(prevCard.dataset.cardPosition || "0")
-      : 0;
-    const nextPos = nextCard
-      ? parseFloat(nextCard.dataset.cardPosition || "0")
-      : prevPos + 2;
+    const prevCard = nearestCard(allElements, idx, -1);
+    const nextCard = nearestCard(allElements, idx, 1);
+    const prevPos = prevCard ? cardPosition(prevCard) : 0;
+    const nextPos = nextCard ? cardPosition(nextCard) : prevPos + 2;
 
     placeholder.remove();
     props.onDropCard(cardId, props.list.id, (prevPos + nextPos) / 2);
@@ -131,9 +111,9 @@ export default function List(props: Props) {
         onDragEnd={handleListDragEnd}
         // A card dropped on the strip goes to the end of the list.
         onDragOver={(e) => {
-          if (!e.dataTransfer?.types.includes("application/card-id")) return;
+          if (!isCardDrag(e)) return;
           e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
+          e.dataTransfer!.dropEffect = "move";
           e.currentTarget.classList.add("list--drop");
         }}
         onDragLeave={(e) => e.currentTarget.classList.remove("list--drop")}
@@ -207,27 +187,11 @@ export default function List(props: Props) {
             </>
           }
         >
-          <input
-            ref={(el) => {
-              settled = false;
-              requestAnimationFrame(() => { el.focus(); el.select(); });
-            }}
+          <RenameInput
             class="list-title-input"
-            type="text"
             value={props.list.title}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Enter") {
-                e.preventDefault();
-                settled = true;
-                props.onRenameList(props.list.id, e.currentTarget.value);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                settled = true;
-                props.onRequestRename(null);
-              }
-            }}
-            onBlur={(e) => !settled && props.onRenameList(props.list.id, e.currentTarget.value)}
+            onCommit={(title) => props.onRenameList(props.list.id, title)}
+            onCancel={() => props.onRequestRename(null)}
           />
         </Show>
         <Show when={props.onToggleCollapse}>
@@ -282,6 +246,17 @@ export default function List(props: Props) {
     </div>
     </Show>
   );
+}
+
+const cardPosition = (card: HTMLElement) => parseFloat(card.dataset.cardPosition || "0");
+
+/// The nearest card from `idx` in direction `step`, skipping the dragged one.
+function nearestCard(elements: Element[], idx: number, step: 1 | -1): HTMLElement | null {
+  for (let i = idx + step; i >= 0 && i < elements.length; i += step) {
+    const el = elements[i] as HTMLElement;
+    if (el.classList.contains("card") && !el.classList.contains("dragging")) return el;
+  }
+  return null;
 }
 
 function getDragAfterElement(

@@ -4,6 +4,8 @@ import List from "./List";
 import AddForm from "./AddForm";
 import type { SideKey } from "./Card";
 import { tip } from "../platform";
+import { isCardDrag } from "../dragTypes";
+import RenameInput from "./RenameInput";
 
 interface Props {
   boardId: string;
@@ -57,8 +59,6 @@ export default function NotesView(props: Props) {
     );
   });
 
-  const isCardDrag = (e: DragEvent) => !!e.dataTransfer?.types.includes("application/card-id");
-
   return (
     <div class="notes-view">
       <nav class="notes-tabs" ref={tabsEl} aria-label="Lists">
@@ -66,8 +66,6 @@ export default function NotesView(props: Props) {
           {(list) => {
             const isActive = () => list.id === props.activeListId;
             const renaming = () => props.renamingListId === list.id;
-            // Enter/Esc settle the rename; the blur from the input unmounting mustn't commit again.
-            let settled = false;
             return (
               <div
                 class="notes-tab"
@@ -114,28 +112,12 @@ export default function NotesView(props: Props) {
                     </button>
                   }
                 >
-                  <input
-                    ref={(el) => {
-                      settled = false;
-                      requestAnimationFrame(() => { el.focus(); el.select(); });
-                    }}
+                  <RenameInput
                     class="list-title-input notes-tab-input"
-                    type="text"
                     value={list.title}
                     size={Math.max(8, list.title.length + 1)}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        settled = true;
-                        props.onRenameList(list.id, e.currentTarget.value, true);
-                      } else if (e.key === "Escape") {
-                        e.preventDefault();
-                        settled = true;
-                        props.onRenameCancel();
-                      }
-                    }}
-                    onBlur={(e) => !settled && props.onRenameList(list.id, e.currentTarget.value)}
+                    onCommit={(title, byEnter) => props.onRenameList(list.id, title, byEnter)}
+                    onCancel={props.onRenameCancel}
                   />
                 </Show>
                 <Show when={isActive() && !renaming()}>

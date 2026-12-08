@@ -27,19 +27,21 @@ fn parse_data_dir(args: &[String]) -> Option<String> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         if arg == "--data-dir" {
-            match iter.next() {
-                Some(path) => return Some(path.clone()),
-                None => {
-                    eprintln!("error: --data-dir requires a path\n\n{USAGE}");
-                    std::process::exit(2);
-                }
-            }
+            let Some(path) = iter.next() else {
+                usage_error("--data-dir requires a path");
+            };
+            return Some(path.clone());
         }
         if let Some(path) = arg.strip_prefix("--data-dir=") {
             return Some(path.to_string());
         }
     }
     None
+}
+
+fn usage_error(message: &str) -> ! {
+    eprintln!("error: {message}\n\n{USAGE}");
+    std::process::exit(2);
 }
 
 fn resolve_data_dir(cli_data_dir: Option<String>) -> String {
@@ -61,34 +63,26 @@ fn run_export_cli(args: &[String]) -> ! {
 
     let mut data_dir_arg: Option<String> = None;
     let mut output_dir: Option<String> = None;
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
         if arg == "--data-dir" {
-            let Some(val) = args.get(i + 1) else {
-                eprintln!("error: --data-dir requires a path\n\n{USAGE}");
-                std::process::exit(2);
+            let Some(val) = iter.next() else {
+                usage_error("--data-dir requires a path");
             };
             data_dir_arg = Some(val.clone());
-            i += 2;
         } else if let Some(val) = arg.strip_prefix("--data-dir=") {
             data_dir_arg = Some(val.to_string());
-            i += 1;
         } else if arg.starts_with('-') {
-            eprintln!("error: unknown option {arg}\n\n{USAGE}");
-            std::process::exit(2);
+            usage_error(&format!("unknown option {arg}"));
         } else if output_dir.is_none() {
             output_dir = Some(arg.clone());
-            i += 1;
         } else {
-            eprintln!("error: unexpected argument {arg}\n\n{USAGE}");
-            std::process::exit(2);
+            usage_error(&format!("unexpected argument {arg}"));
         }
     }
 
     let Some(out) = output_dir else {
-        eprintln!("error: export requires <output-dir>\n\n{USAGE}");
-        std::process::exit(2);
+        usage_error("export requires <output-dir>");
     };
     let data_dir = resolve_data_dir(data_dir_arg);
     match synkban::mirror::export_to_dir(

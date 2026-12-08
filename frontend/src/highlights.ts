@@ -6,9 +6,19 @@
 
 import type { Command, EditorState } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import { openFloatingPopup, type AnchorTarget, type FloatingPopupHandle } from "./floatingPopup";
-import { menuNav, navKey } from "./menuNav";
-import { tip } from "./platform";
+import { button, el, keepEditorFocus } from "./editorDom";
+import { menuNav } from "./menuNav";
+import { markActive, markExtent } from "./pmHelpers";
+import {
+  isMenuCommandKey,
+  menuElement,
+  menuFoot,
+  menuIcon,
+  menuItem,
+  menuSeparator,
+  popupSlot,
+  type PopupPoint,
+} from "./popupMenu";
 import { schema, type HighlightColor } from "./schema";
 import { ICONS, svg } from "./tableIcons";
 
@@ -52,22 +62,9 @@ export function highlightRangeAt(
   pos: number,
 ): { color: HighlightColor; from: number; to: number } | null {
   const $pos = state.doc.resolve(pos);
-  const parent = $pos.parent;
   const mark = highlightMark.isInSet($pos.marks());
   if (!mark) return null;
-
-  let startIndex = $pos.index();
-  let endIndex = $pos.indexAfter();
-  while (startIndex > 0 && mark.isInSet(parent.child(startIndex - 1).marks)) startIndex--;
-  while (endIndex < parent.childCount && mark.isInSet(parent.child(endIndex).marks)) endIndex++;
-
-  let from = $pos.start();
-  let to = from;
-  for (let i = 0; i < endIndex; i++) {
-    const size = parent.child(i).nodeSize;
-    if (i < startIndex) from += size;
-    to += size;
-  }
+  const { from, to } = markExtent($pos, mark);
   return from < to ? { color: mark.attrs.color as HighlightColor, from, to } : null;
 }
 
@@ -119,11 +116,7 @@ export function activeHighlight(state: EditorState): HighlightColor | null {
 
 /// True when the caret or any part of the selection carries a highlight mark.
 export function hasAnyHighlight(state: EditorState): boolean {
-  const { from, to, empty, $from } = state.selection;
-  if (empty) {
-    return !!highlightMark.isInSet(state.storedMarks || $from.marks());
-  }
-  return state.doc.rangeHasMark(from, to, highlightMark);
+  return markActive(state, highlightMark);
 }
 
 /// Applies `color` to the selection (or to the surrounding highlighted run when
@@ -186,48 +179,31 @@ export const toggleDefaultHighlight: Command = (state, dispatch, view) => {
   return setHighlight(lastHighlightColor)(state, dispatch, view);
 };
 
-let close: (() => void) | null = null;
+/// Shared by the swatch popover and the picker: opening either closes the other.
+const pickerSlot = popupSlot();
 
 export interface PickerOptions {
-  at?: { x: number; y: number };
-}
-
-function popupAnchor(view: EditorView, opts: PickerOptions): AnchorTarget {
-  return () =>
-    opts.at
-      ? { left: opts.at.x, top: opts.at.y, bottom: opts.at.y }
-      : view.coordsAtPos(view.state.selection.head);
+  at?: PopupPoint;
 }
 
 /// Compact visual swatch popover opened from the right half of the toolbar
 /// split button: pure color swatches (no color names, no keyboard hints) plus
 /// a compact clear button.
 export function openHighlightSwatchPopover(view: EditorView, opts: PickerOptions = {}): void {
-  if (close) {
-    close();
-    return;
-  }
+  if (pickerSlot.closeOpen()) return;
   if (!canHighlight(view.state)) return;
 
-  const menu = document.createElement("div");
-  menu.className = "highlight-swatch-popover";
-  menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", "Highlight color");
-
+  const menu = menuElement("highlight-swatch-popover", "Highlight color");
   const current = activeHighlight(view.state);
-  const anyOn = hasAnyHighlight(view.state);
 
   const run = (cmd: Command) => {
     if (!cmd(view.state, view.dispatch, view)) return;
-    dispose();
+    popup.dispose();
   };
 
-  const grid = document.createElement("div");
-  grid.className = "highlight-swatch-grid";
+  const grid = el("div", "highlight-swatch-grid");
   for (const h of HIGHLIGHT_COLORS) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "highlight-swatch-btn";
+    const btn = button("highlight-swatch-btn");
     const on = current === h.id;
     btn.setAttribute("role", "menuitemcheckbox");
     btn.setAttribute("aria-checked", String(on));
@@ -236,49 +212,34 @@ export function openHighlightSwatchPopover(view: EditorView, opts: PickerOptions
     btn.dataset.highlight = h.id;
     btn.dataset.highlightColor = h.id;
     btn.title = h.label;
-    btn.addEventListener("mousedown", (e) => e.preventDefault());
+    keepEditorFocus(btn);
     btn.addEventListener("click", () => run(setHighlight(h.id)));
     grid.appendChild(btn);
   }
 
-  const clearBtn = document.createElement("button");
-  clearBtn.type = "button";
-  clearBtn.className = "highlight-swatch-btn highlight-swatch-clear";
+  const clearBtn = button("highlight-swatch-btn highlight-swatch-clear");
   clearBtn.setAttribute("role", "menuitem");
   clearBtn.setAttribute("aria-label", "Clear highlight");
   clearBtn.dataset.highlightClear = "";
   clearBtn.title = "Clear highlight";
-  clearBtn.disabled = !anyOn;
+  clearBtn.disabled = !hasAnyHighlight(view.state);
   clearBtn.innerHTML = svg(ICONS.clearHighlight, 13);
-  clearBtn.addEventListener("mousedown", (e) => e.preventDefault());
+  keepEditorFocus(clearBtn);
   clearBtn.addEventListener("click", () => run(clearHighlight));
   grid.appendChild(clearBtn);
 
   menu.appendChild(grid);
 
-  let popup: FloatingPopupHandle | null = null;
-  function dispose() {
-    popup?.dispose();
-  }
-  close = dispose;
-
-  popup = openFloatingPopup({
+  const popup = pickerSlot.open(view, {
     el: menu,
-    container: view.dom.parentElement ?? document.body,
-    anchor: popupAnchor(view, opts),
+    at: opts.at,
     ignoreOutside: (t) => !!t?.closest(".highlight-split-chevron"),
     onKey(e) {
-      if (!view.dom.isConnected) return dispose();
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        dispose();
+        popup.dispose();
       }
-    },
-    onClose() {
-      popup = null;
-      if (close === dispose) close = null;
-      view.focus();
     },
   });
 }
@@ -286,117 +247,50 @@ export function openHighlightSwatchPopover(view: EditorView, opts: PickerOptions
 /// Full keyboard-driven highlight color picker opened from Accel+K → G:
 /// shows color names and single-key hints (1–8 color, 0 clear).
 export function openHighlightPicker(view: EditorView, opts: PickerOptions = {}): void {
-  if (close) {
-    close();
-    return;
-  }
+  if (pickerSlot.closeOpen()) return;
   if (!canHighlight(view.state)) return;
 
-  const menu = document.createElement("div");
-  menu.className = "table-menu highlight-menu";
-  menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", "Highlight color");
+  const menu = menuElement("table-menu highlight-menu", "Highlight color");
   const nav = menuNav(menu);
-
   const current = activeHighlight(view.state);
-  const anyOn = hasAnyHighlight(view.state);
 
   const run = (cmd: Command) => {
     if (!cmd(view.state, view.dispatch, view)) return;
-    dispose();
+    popup.dispose();
   };
 
   for (const h of HIGHLIGHT_COLORS) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "table-menu-item";
-    const on = current === h.id;
-    btn.setAttribute("role", "menuitemcheckbox");
-    btn.setAttribute("aria-checked", String(on));
-    btn.classList.toggle("table-menu-item--active", on);
-    btn.dataset.highlightColor = h.id;
-    btn.title = tip(h.label, h.key);
-    btn.addEventListener("mousedown", (e) => e.preventDefault());
-    btn.addEventListener("click", () => run(setHighlight(h.id)));
-
-    const swatch = document.createElement("span");
-    swatch.className = "highlight-menu-swatch";
+    const swatch = menuIcon("", "highlight-menu-swatch");
     swatch.dataset.highlight = h.id;
-    swatch.setAttribute("aria-hidden", "true");
-
-    const text = document.createElement("span");
-    text.className = "table-menu-label";
-    text.textContent = h.label;
-
-    const kbd = document.createElement("kbd");
-    kbd.textContent = h.key;
-
-    btn.append(swatch, text, kbd);
+    const btn = menuItem({
+      label: h.label,
+      hint: h.key,
+      icon: swatch,
+      checked: current === h.id,
+      onClick: () => run(setHighlight(h.id)),
+    });
+    btn.dataset.highlightColor = h.id;
     menu.appendChild(btn);
   }
 
-  const sep = document.createElement("div");
-  sep.className = "table-menu-sep";
-  sep.setAttribute("role", "separator");
-  menu.appendChild(sep);
-
-  const clearBtn = document.createElement("button");
-  clearBtn.type = "button";
-  clearBtn.className = "table-menu-item";
-  clearBtn.setAttribute("role", "menuitem");
+  const clearBtn = menuItem({
+    label: "Clear highlight",
+    hint: "0",
+    icon: menuIcon(svg(ICONS.clearHighlight)),
+    disabled: !hasAnyHighlight(view.state),
+    onClick: () => run(clearHighlight),
+  });
   clearBtn.dataset.highlightClear = "";
-  clearBtn.title = tip("Clear highlight", "0");
-  clearBtn.disabled = !anyOn;
-  clearBtn.addEventListener("mousedown", (e) => e.preventDefault());
-  clearBtn.addEventListener("click", () => run(clearHighlight));
+  menu.append(menuSeparator(), clearBtn, menuFoot("1–8 color · 0 clear · Esc to close"));
 
-  const clearIcon = document.createElement("span");
-  clearIcon.className = "table-menu-icon";
-  clearIcon.setAttribute("aria-hidden", "true");
-  clearIcon.innerHTML = svg(ICONS.clearHighlight);
-
-  const clearLabel = document.createElement("span");
-  clearLabel.className = "table-menu-label";
-  clearLabel.textContent = "Clear highlight";
-
-  const clearKbd = document.createElement("kbd");
-  clearKbd.textContent = "0";
-
-  clearBtn.append(clearIcon, clearLabel, clearKbd);
-  menu.appendChild(clearBtn);
-
-  const foot = document.createElement("div");
-  foot.className = "table-menu-foot";
-  foot.textContent = "1–8 color · 0 clear · Esc to close";
-  menu.appendChild(foot);
-
-  let popup: FloatingPopupHandle | null = null;
-  function dispose() {
-    popup?.dispose();
-  }
-  close = dispose;
-
-  popup = openFloatingPopup({
+  const popup = pickerSlot.open(view, {
     el: menu,
-    container: view.dom.parentElement ?? document.body,
-    anchor: popupAnchor(view, opts),
+    at: opts.at,
     onKey(e) {
-      if (!view.dom.isConnected) return dispose();
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === "Escape") return dispose();
-      if (e.key === "Enter") return void (nav.activate() || dispose());
-      if (navKey(nav, e)) return;
+      if (!isMenuCommandKey(e, nav, popup.dispose)) return;
       if (e.key === "0") return run(clearHighlight);
       const hit = HIGHLIGHT_COLORS.find((h) => h.key === e.key);
       if (hit) run(setHighlight(hit.id));
-    },
-    onClose() {
-      popup = null;
-      if (close === dispose) close = null;
-      view.focus();
     },
   });
   nav.edge(false);

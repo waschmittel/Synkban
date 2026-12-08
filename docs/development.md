@@ -261,6 +261,7 @@ tc/
 │       ├── changePoller.ts           # mtime poll protocol (Home + Board)
 │       ├── focusTrap.ts              # Dialog focus containment
 │       ├── focusRestoration.ts       # Card focus restoration across refetch
+│       ├── networkTolerant.ts        # Resource fetchers that keep data across outages
 │       ├── dialogKeys.ts             # Capture-phase dialog key-ownership stack
 │       ├── overlayLayers.ts          # Overlay stacking registry & open notifications
 │       ├── modalDialog.ts            # Top-layer <dialog>.showModal() + focusTrap wrapper
@@ -271,6 +272,17 @@ tc/
 │       ├── pages/
 │       │   ├── Home.tsx              # Board grid: create / archive / restore / reorder
 │       │   └── Board.tsx             # Board view coordinator
+│       ├── board/                    # Board.tsx primitives (create… hooks, each with a *.test.ts)
+│       │   ├── notesSelection.ts     # Mode, Notes tab/card selection, pane leave guards
+│       │   ├── boardFilter.ts        # Filter state + filtered lists
+│       │   ├── boardCycling.ts       # All boards (dock) + `,`/`.` cycling
+│       │   ├── boardShortcuts.ts     # Board keymap
+│       │   ├── cardArchive.ts        # Archived-cards panel state
+│       │   ├── crashDraft.ts         # Reopen the crash draft's card
+│       │   ├── labelActions.ts       # Label drawer writes (merge confirm)
+│       │   ├── listDrag.ts           # List drag placeholder + drop position
+│       │   ├── neighborCard.ts       # Card focused after archiving
+│       │   └── boardWrites.ts        # write-then-refetch helpers
 │       ├── components/
 │       │   ├── AddForm.tsx           # Reusable inline add form with auto-focus
 │       │   ├── Card.tsx              # Draggable card with click-to-open (also exports renderTitle)
@@ -286,6 +298,9 @@ tc/
 │       │   ├── ArchivePanel.tsx      # Shared archived-cards/boards modal (restore/delete)
 │       │   ├── FilterBar.tsx         # Card filter (text + label chips)
 │       │   ├── BoardColorPicker.tsx  # Header color button + grid dropdown
+│       │   ├── BoardHeaderControls.tsx # Title-bar view switch, filter, archive, colour
+│       │   ├── BoardLoadError.tsx    # Not found vs. unreachable board screen
+│       │   ├── BoardDock.tsx         # Board switcher dots
 │       │   ├── ConfirmDialog.tsx     # Reusable confirm/cancel dialog
 │       │   ├── WarningBanner.tsx     # Data-integrity warning banner
 │       │   └── ShortcutHelp.tsx      # ? help modal

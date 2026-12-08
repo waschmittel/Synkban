@@ -31,12 +31,22 @@
 import type { EditorView } from "prosemirror-view";
 import type { Command, EditorState } from "prosemirror-state";
 import { toggleMark } from "prosemirror-commands";
-import { linkTarget, markActive, openLinkEditor, removeLink } from "./links";
+import { linkTarget, openLinkEditor, removeLink } from "./links";
+import { markActive } from "./pmHelpers";
 import { TEXT_STYLES, schema } from "./schema";
-import { openFloatingPopup, type FloatingPopupHandle } from "./floatingPopup";
-import { accel, hasAccel, isMac, tip } from "./platform";
+import { accel, hasAccel, isMac } from "./platform";
 import { ICONS, MATRIX_ICON, TABLE_ICON, svg } from "./tableIcons";
-import { menuNav, navKey } from "./menuNav";
+import { menuNav } from "./menuNav";
+import {
+  isMenuCommandKey,
+  menuElement,
+  menuFoot,
+  menuIcon,
+  menuItem,
+  menuSeparator,
+  popupSlot,
+  type PopupPoint,
+} from "./popupMenu";
 import { canInsertImage, hooksOf, openImagePicker } from "./imagePicker";
 import { canHighlight, hasAnyHighlight, openHighlightPicker, toggleDefaultHighlight } from "./highlights";
 import { alertAt, canInsertAlert, openAlertPicker } from "./alerts";
@@ -84,7 +94,7 @@ interface Item {
   group: number;
   /// Text shown in the key hint, e.g. "⇧↑".
   hint: string;
-  /// Matches a keydown (menu open) — null when the item is mouse-only.
+  /// Matches a keydown while the menu is open.
   match: (e: KeyboardEvent) => boolean;
   command: Command;
 }
@@ -147,17 +157,23 @@ const HIGHLIGHT_ITEM: Item = {
   command: toggleDefaultHighlight,
 };
 
+/// A command opening another popup once this menu has closed (it re-focuses
+/// the editor on close).
+const openLater =
+  (possible: (s: EditorState, v?: EditorView) => boolean, open: (v: EditorView) => void): Command =>
+  (s, d, v) => {
+    if (!possible(s, v)) return false;
+    if (d && v) setTimeout(() => open(v), 0);
+    return true;
+  };
+
 const HIGHLIGHT_COLOR_ITEM: Item = {
   label: "Highlight color…",
   icon: ICONS.highlight,
   group: 1,
   hint: "G",
   match: letter("g"),
-  command: (s, d, v) => {
-    if (!canHighlight(s)) return false;
-    if (d && v) setTimeout(() => openHighlightPicker(v), 0);
-    return true;
-  },
+  command: openLater(canHighlight, openHighlightPicker),
 };
 
 const IMAGE_ITEM: Item = {
@@ -166,12 +182,7 @@ const IMAGE_ITEM: Item = {
   group: 1,
   hint: "M",
   match: letter("m"),
-  command: (s, d, v) => {
-    if (!v || !hooksOf(v) || !canInsertImage(s)) return false;
-    // After this menu has closed (it re-focuses the editor on close).
-    if (d) setTimeout(() => openImagePicker(v), 0);
-    return true;
-  },
+  command: openLater((s, v) => !!v && !!hooksOf(v) && canInsertImage(s), openImagePicker),
 };
 
 const FOOTNOTE_ITEM: Item = {
@@ -268,169 +279,88 @@ const INSERT_ITEMS: Item[] = [
     hint: "A",
     active: (s) => alertAt(s) !== null,
     match: letter("a"),
-    command: (s, d, v) => {
-      if (!canInsertAlert(s)) return false;
-      if (d && v) setTimeout(() => openAlertPicker(v), 0);
-      return true;
-    },
+    command: openLater(canInsertAlert, openAlertPicker),
   },
 ];
 
-let close: (() => void) | null = null;
+const BASE_ITEMS: Item[] = [...LINK_ITEMS, CODE_ITEM, HIGHLIGHT_ITEM, HIGHLIGHT_COLOR_ITEM, IMAGE_ITEM, FOOTNOTE_ITEM];
 
-/// Opens the menu for `view`, or closes it if it is already open.
-export interface MenuOptions {
-  /// Anchor at this viewport point instead of the caret.
-  at?: { x: number; y: number };
+/// The items for the selection's context: table actions inside a table, else
+/// text styles, inserts and the block actions that apply here.
+function itemsFor(state: EditorState): Item[] {
+  const ctx = cellContext(state);
+  if (!ctx) {
+    return [
+      ...BASE_ITEMS,
+      ...STYLE_ITEMS,
+      ...INSERT_ITEMS,
+      ...(enclosingList(state) ? [CONVERT_LIST_ITEM] : []),
+      ...(inEscapableBlock(state) ? PARAGRAPH_ITEMS : []),
+      ...(footnoteDefAt(state) ? [DELETE_FOOTNOTE_ITEM] : []),
+    ];
+  }
+  const moveItems = isMatrix(ctx.table) ? [...MOVE_ITEMS, TRANSPOSE_ITEM] : MOVE_ITEMS;
+  return [...BASE_ITEMS, ...moveItems, ...TABLE_REST_ITEMS, ...PARAGRAPH_ITEMS, ...TABLE_DELETE_ITEMS];
 }
 
+const resolve = <T extends string>(value: T | ((s: EditorState) => T), state: EditorState): T =>
+  typeof value === "function" ? value(state) : value;
+
+function renderItem(view: EditorView, item: Item, run: (item: Item) => void): HTMLButtonElement {
+  const { state } = view;
+  return menuItem({
+    label: resolve(item.label, state),
+    hint: item.hint,
+    icon: menuIcon(svg(resolve(item.icon, state))), // static markup from tableIcons.ts
+    checked: item.active?.(state),
+    danger: item.danger,
+    disabled: !item.command(state, undefined, view),
+    onClick: () => run(item),
+  });
+}
+
+const menuSlot = popupSlot();
+
+export interface MenuOptions {
+  /// Anchor at this viewport point instead of the caret.
+  at?: PopupPoint;
+}
+
+/// Opens the menu for `view`, or closes it if it is already open.
 export function openEditorMenu(view: EditorView, opts: MenuOptions = {}): void {
-  if (close) {
-    close();
-    return;
-  }
+  if (menuSlot.closeOpen()) return;
 
-  const menu = document.createElement("div");
-  menu.className = "table-menu";
-  menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", "Editor");
-
-  const items = (): Item[] => {
-    const ctx = cellContext(view.state);
-    if (!ctx) {
-      return [
-        ...LINK_ITEMS,
-        CODE_ITEM,
-        HIGHLIGHT_ITEM,
-        HIGHLIGHT_COLOR_ITEM,
-        IMAGE_ITEM,
-        FOOTNOTE_ITEM,
-        ...STYLE_ITEMS,
-        ...INSERT_ITEMS,
-        ...(enclosingList(view.state) ? [CONVERT_LIST_ITEM] : []),
-        ...(inEscapableBlock(view.state) ? PARAGRAPH_ITEMS : []),
-        ...(footnoteDefAt(view.state) ? [DELETE_FOOTNOTE_ITEM] : []),
-      ];
-    }
-    const tableItems = isMatrix(ctx.table)
-      ? [...MOVE_ITEMS, TRANSPOSE_ITEM, ...TABLE_REST_ITEMS]
-      : [...MOVE_ITEMS, ...TABLE_REST_ITEMS];
-    return [...LINK_ITEMS, CODE_ITEM, HIGHLIGHT_ITEM, HIGHLIGHT_COLOR_ITEM, IMAGE_ITEM, FOOTNOTE_ITEM, ...tableItems, ...PARAGRAPH_ITEMS, ...TABLE_DELETE_ITEMS];
-  };
-
+  const menu = menuElement("table-menu", "Editor");
   const nav = menuNav(menu);
 
   const run = (item: Item) => {
     // Not possible right now (the item is shown disabled): ignore, stay open.
     if (!item.command(view.state, view.dispatch, view)) return;
-    dispose();
-  };
-
-  const refresh = () => {
-    menu.textContent = "";
-    let lastGroup = -1;
-    for (const item of items()) {
-      if (lastGroup !== -1 && item.group !== lastGroup) {
-        const sep = document.createElement("div");
-        sep.className = "table-menu-sep";
-        sep.setAttribute("role", "separator");
-        menu.appendChild(sep);
-      }
-      lastGroup = item.group;
-      const enabled = item.command(view.state, undefined, view);
-      const label = typeof item.label === "function" ? item.label(view.state) : item.label;
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "table-menu-item";
-      if (item.danger) btn.classList.add("table-menu-item--danger");
-      if (item.active) {
-        const on = item.active(view.state);
-        btn.setAttribute("role", "menuitemcheckbox");
-        btn.setAttribute("aria-checked", String(on));
-        btn.classList.toggle("table-menu-item--active", on);
-      } else {
-        btn.setAttribute("role", "menuitem");
-      }
-      btn.title = tip(label, item.hint);
-      btn.disabled = !enabled;
-      // Keep the caret in the editor (also on touch, where it would dismiss
-      // the on-screen keyboard).
-      btn.addEventListener("mousedown", (e) => e.preventDefault());
-      btn.addEventListener("click", () => run(item));
-      const icon = document.createElement("span");
-      icon.className = "table-menu-icon";
-      icon.setAttribute("aria-hidden", "true");
-      const iconMarkup = typeof item.icon === "function" ? item.icon(view.state) : item.icon;
-      icon.innerHTML = svg(iconMarkup); // static markup from tableIcons.ts
-      const text = document.createElement("span");
-      text.className = "table-menu-label";
-      text.textContent = label;
-      const kbd = document.createElement("kbd");
-      kbd.textContent = item.hint;
-      btn.append(icon, text, kbd);
-      menu.appendChild(btn);
-    }
-
-    const foot = document.createElement("div");
-    foot.className = "table-menu-foot";
-    foot.textContent = `↑↓ Enter · Esc / ${accel("K")} to close`;
-    menu.appendChild(foot);
-    popup?.reposition();
-    nav.apply();
+    popup.dispose();
   };
 
   const onKey = (e: KeyboardEvent) => {
-    if (!view.dom.isConnected) {
-      dispose();
-      return;
-    }
     // Accel+K toggles; other chords (save, …) pass through untouched.
     if (hasAccel(e) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       e.stopPropagation();
-      dispose();
+      popup.dispose();
       return;
     }
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    // Bare modifier presses (the Shift of Shift+arrow) are not commands.
-    if (["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
-
-    // Everything else is ours: it must not reach the document.
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.key === "Escape") {
-      dispose();
-      return;
-    }
-    // Enter runs the highlighted item (↑↓ Home End move it), else closes.
-    if (e.key === "Enter") {
-      if (!nav.activate()) dispose();
-      return;
-    }
-    if (navKey(nav, e) || (!e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"))) return;
-    const item = items().find((i) => i.match(e) && i.command(view.state, undefined, view));
+    if (!isMenuCommandKey(e, nav, popup.dispose)) return;
+    if (!e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return;
+    const item = itemsFor(view.state).find((i) => i.match(e) && i.command(view.state, undefined, view));
     if (item) run(item);
   };
 
-  let popup: FloatingPopupHandle | null = null;
-  function dispose() {
-    popup?.dispose();
-  }
-  close = dispose;
+  const popup = menuSlot.open(view, { el: menu, at: opts.at, onKey });
 
-  popup = openFloatingPopup({
-    el: menu,
-    container: view.dom.parentElement ?? document.body,
-    anchor: () =>
-      opts.at
-        ? { left: opts.at.x, top: opts.at.y, bottom: opts.at.y }
-        : view.coordsAtPos(view.state.selection.head),
-    onKey,
-    onClose() {
-      popup = null;
-      if (close === dispose) close = null;
-      view.focus();
-    },
+  const items = itemsFor(view.state);
+  items.forEach((item, i) => {
+    if (i > 0 && item.group !== items[i - 1].group) menu.appendChild(menuSeparator());
+    menu.appendChild(renderItem(view, item, run));
   });
-  refresh();
+  menu.appendChild(menuFoot(`↑↓ Enter · Esc / ${accel("K")} to close`));
+  popup.reposition();
+  nav.apply();
 }

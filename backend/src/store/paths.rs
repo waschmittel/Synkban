@@ -54,6 +54,37 @@ pub fn is_valid_iso_date(s: &str) -> bool {
     d <= max_day
 }
 
+fn bad_request(msg: &str) -> AppError {
+    AppError::BadRequest(msg.into())
+}
+
+/// `what` (e.g. "card title") must contain more than whitespace.
+pub(crate) fn check_non_empty(value: &str, what: &str) -> Result<(), AppError> {
+    if value.trim().is_empty() {
+        return Err(bad_request(&format!("{what} must not be empty")));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_hex_color(color: &str) -> Result<(), AppError> {
+    is_valid_hex_color(color)
+        .then_some(())
+        .ok_or_else(|| bad_request("color must be in #RRGGBB format"))
+}
+
+pub(crate) fn check_due_date(date: &str) -> Result<(), AppError> {
+    is_valid_iso_date(date)
+        .then_some(())
+        .ok_or_else(|| bad_request("due_date must be in YYYY-MM-DD format"))
+}
+
+pub(crate) fn check_position(position: f64) -> Result<(), AppError> {
+    position
+        .is_finite()
+        .then_some(())
+        .ok_or_else(|| bad_request("position must be a finite number"))
+}
+
 pub(crate) fn boards_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("boards")
 }
@@ -62,12 +93,20 @@ pub(crate) fn board_dir(data_dir: &Path, board_id: &str) -> PathBuf {
     boards_dir(data_dir).join(board_id)
 }
 
+pub(crate) fn board_json(data_dir: &Path, board_id: &str) -> PathBuf {
+    board_dir(data_dir, board_id).join("board.json")
+}
+
 pub(crate) fn lists_dir(data_dir: &Path, board_id: &str) -> PathBuf {
     board_dir(data_dir, board_id).join("lists")
 }
 
 pub(crate) fn list_dir(data_dir: &Path, board_id: &str, list_id: &str) -> PathBuf {
     lists_dir(data_dir, board_id).join(list_id)
+}
+
+pub(crate) fn list_json(data_dir: &Path, board_id: &str, list_id: &str) -> PathBuf {
+    list_dir(data_dir, board_id, list_id).join("list.json")
 }
 
 pub(crate) fn cards_dir(data_dir: &Path, board_id: &str, list_id: &str) -> PathBuf {
@@ -82,4 +121,42 @@ pub(crate) fn attachment_dir(data_dir: &Path, board_id: &str, card_id: &str) -> 
 
 pub(crate) fn archived_cards_dir(data_dir: &Path, board_id: &str) -> PathBuf {
     board_dir(data_dir, board_id).join("archived_cards")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(r: Result<(), AppError>) -> String {
+        match r {
+            Err(AppError::BadRequest(m)) => m,
+            other => panic!("expected BadRequest, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn validators_accept_valid_and_name_the_rule_otherwise() {
+        assert!(check_non_empty(" x ", "card title").is_ok());
+        assert_eq!(
+            message(check_non_empty(" \t", "card title")),
+            "card title must not be empty"
+        );
+        assert!(check_hex_color("#0aF09b").is_ok());
+        assert_eq!(
+            message(check_hex_color("#abc")),
+            "color must be in #RRGGBB format"
+        );
+        assert!(check_due_date("2024-02-29").is_ok());
+        assert_eq!(
+            message(check_due_date("2023-02-29")),
+            "due_date must be in YYYY-MM-DD format"
+        );
+        assert!(check_position(-1.5).is_ok());
+        for p in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                message(check_position(p)),
+                "position must be a finite number"
+            );
+        }
+    }
 }

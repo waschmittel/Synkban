@@ -7,13 +7,9 @@ import type { EditorView } from "prosemirror-view";
 import type { Mark as PmMark, MarkType } from "prosemirror-model";
 import { modalDialog } from "./modalDialog";
 import { dialogKeys } from "./dialogKeys";
+import { el } from "./editorDom";
+import { markExtent } from "./pmHelpers";
 import schemaSpec from "./schema.json";
-
-export function markActive(state: EditorState, type: MarkType) {
-  const { from, $from, to, empty } = state.selection;
-  if (empty) return !!type.isInSet(state.storedMarks || $from.marks());
-  return state.doc.rangeHasMark(from, to, type);
-}
 
 const ALLOWED_LINK_PROTOCOLS: readonly string[] = schemaSpec.allowedLinkProtocols;
 
@@ -50,27 +46,12 @@ export function linkRangeAt(
   markType: MarkType,
 ): { mark: PmMark; from: number; to: number } | null {
   const $pos = state.doc.resolve(pos);
-  const parent = $pos.parent;
-  let mark =
+  const mark =
     markType.isInSet($pos.marks()) ||
     ($pos.nodeBefore && markType.isInSet($pos.nodeBefore.marks)) ||
     ($pos.nodeAfter && markType.isInSet($pos.nodeAfter.marks)) ||
     null;
-  if (!mark) return null;
-
-  let startIndex = $pos.index();
-  let endIndex = $pos.indexAfter();
-  while (startIndex > 0 && mark.isInSet(parent.child(startIndex - 1).marks)) startIndex--;
-  while (endIndex < parent.childCount && mark.isInSet(parent.child(endIndex).marks)) endIndex++;
-
-  let from = $pos.start();
-  let to = from;
-  for (let i = 0; i < endIndex; i++) {
-    const size = parent.child(i).nodeSize;
-    if (i < startIndex) from += size;
-    to += size;
-  }
-  return { mark, from, to };
+  return mark ? { mark, ...markExtent($pos, mark) } : null;
 }
 
 export interface LinkDialogOptions {
@@ -82,71 +63,54 @@ export interface LinkDialogOptions {
 }
 
 export function showLinkDialog(view: EditorView, opts: LinkDialogOptions) {
-  const overlay = document.createElement("dialog");
-  overlay.className = "link-dialog-overlay";
+  const overlay = el("dialog", "link-dialog-overlay");
+  const dialog = el("div", "link-dialog");
+  const label = el("label", "link-dialog-label", "URL");
 
-  const dialog = document.createElement("div");
-  dialog.className = "link-dialog";
-
-  const label = document.createElement("label");
-  label.className = "link-dialog-label";
-  label.textContent = "URL";
-
-  const input = document.createElement("input");
+  const input = el("input", "link-dialog-input");
   input.type = "text";
-  input.className = "link-dialog-input";
   input.placeholder = "https://…";
   input.value = opts.prefillUrl;
 
-  const errorMsg = document.createElement("div");
-  errorMsg.className = "link-dialog-error";
+  const errorMsg = el("div", "link-dialog-error", "Only http, https and mailto links are allowed.");
   errorMsg.style.display = "none";
-  errorMsg.textContent = "Only http, https and mailto links are allowed.";
 
-  const actions = document.createElement("div");
-  actions.className = "link-dialog-actions";
-
-  const saveBtn = document.createElement("button");
-  saveBtn.className = "btn btn-primary btn-sm";
-  saveBtn.textContent = "Apply";
-
-  const cancelBtn = document.createElement("button");
-  cancelBtn.className = "btn btn-cancel btn-sm";
-  cancelBtn.textContent = "Cancel";
-
+  const actions = el("div", "link-dialog-actions");
+  const saveBtn = el("button", "btn btn-primary btn-sm", "Apply");
+  const cancelBtn = el("button", "btn btn-cancel btn-sm", "Cancel");
   // Remove sits on the left (margin-auto pushes Apply/Cancel right) so the
   // destructive action is visually separated from the confirm pair.
-  let removeBtn: HTMLButtonElement | null = null;
-  if (opts.remove) {
-    removeBtn = document.createElement("button");
-    removeBtn.className = "btn btn-cancel btn-sm link-dialog-remove";
-    removeBtn.textContent = "Remove link";
-    actions.appendChild(removeBtn);
-  }
-  actions.appendChild(saveBtn);
-  actions.appendChild(cancelBtn);
-  dialog.appendChild(label);
-  dialog.appendChild(input);
-  dialog.appendChild(errorMsg);
-  dialog.appendChild(actions);
+  const removeBtn = opts.remove ? el("button", "btn btn-cancel btn-sm link-dialog-remove", "Remove link") : null;
+  if (removeBtn) actions.appendChild(removeBtn);
+  actions.append(saveBtn, cancelBtn);
+  dialog.append(label, input, errorMsg, actions);
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
+
   const releaseModal = modalDialog(overlay);
-  const releaseKeys = dialogKeys((e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-      view.focus();
-    }
-  });
+  const close = () => {
+    releaseKeys();
+    releaseModal();
+    overlay.remove();
+  };
+  const closeWith = (action?: () => void) => {
+    close();
+    action?.();
+    view.focus();
+  };
+  // Keys are the dialog's: Escape must not also close the card modal.
+  const escapeCloses = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeWith();
+  };
+  const releaseKeys = dialogKeys(escapeCloses);
 
   requestAnimationFrame(() => {
     input.focus();
     if (opts.prefillUrl) input.select();
   });
-
-  const close = () => { releaseKeys(); releaseModal(); overlay.remove(); };
 
   const submit = () => {
     const raw = input.value.trim();
@@ -156,22 +120,25 @@ export function showLinkDialog(view: EditorView, opts: LinkDialogOptions) {
       errorMsg.style.display = "";
       return;
     }
-    close();
-    opts.apply(href);
-    view.focus();
+    closeWith(() => opts.apply(href));
   };
 
   saveBtn.addEventListener("click", submit);
-  cancelBtn.addEventListener("click", () => { close(); view.focus(); });
-  removeBtn?.addEventListener("click", () => { close(); opts.remove!(); view.focus(); });
+  cancelBtn.addEventListener("click", () => closeWith());
+  removeBtn?.addEventListener("click", () => closeWith(opts.remove));
   overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) { close(); view.focus(); }
+    if (e.target === overlay) closeWith();
   });
-  input.addEventListener("input", () => { errorMsg.style.display = "none"; });
+  input.addEventListener("input", () => {
+    errorMsg.style.display = "none";
+  });
   input.addEventListener("keydown", (e) => {
-    // Keys are the dialog's: Escape must not also close the card modal.
-    if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); submit(); }
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); view.focus(); }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      submit();
+    }
+    escapeCloses(e);
   });
 }
 

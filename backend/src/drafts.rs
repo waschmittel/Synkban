@@ -33,11 +33,7 @@ pub fn save(dir: &Path, card_id: &str, mut draft: serde_json::Value) -> io::Resu
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "draft must be an object"))?;
     obj.insert("card_id".into(), card_id.into());
     fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".{FILE}.{}.tmp", uuid::Uuid::new_v4()));
-    fs::write(&tmp, serde_json::to_vec(&draft)?)?;
-    fs::rename(&tmp, dir.join(FILE)).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    crate::store::io::write_atomic(&dir.join(FILE), &serde_json::to_vec(&draft)?)
 }
 
 /// Removes the draft if it is `card_id`'s: a card closing never drops

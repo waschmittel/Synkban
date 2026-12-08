@@ -19,7 +19,7 @@ use crate::errors::AppError;
 use crate::models::Attachment;
 use crate::store::card_index::find_board_and_list;
 use crate::store::io::{
-    card_write_lock, now_timestamp, read_json, remove_dir_if_empty, track, write_json,
+    card_write_lock, now_timestamp, read_json, remove_dir_if_empty, tmp_sibling, track, write_json,
 };
 use crate::store::paths::*;
 
@@ -77,6 +77,20 @@ pub(crate) fn move_card_attachments(
     Ok(())
 }
 
+/// The basename of an uploaded `filename` without control characters, or
+/// `None` when nothing usable remains.
+fn sanitize_filename(filename: &str) -> Option<String> {
+    let name: String = Path::new(filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let name = name.trim();
+    (!matches!(name, "" | "." | "..")).then(|| name.to_string())
+}
+
 pub fn create_attachment(
     data_dir: &Path,
     card_id: &str,
@@ -84,19 +98,8 @@ pub fn create_attachment(
     content_type: &str,
     data: &[u8],
 ) -> Result<Attachment, AppError> {
-    let clean_name: String = Path::new(filename)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("")
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
-    let clean_name = clean_name.trim();
-    if clean_name.is_empty() || clean_name == "." || clean_name == ".." {
-        return Err(AppError::BadRequest(
-            "attachment filename must not be empty".into(),
-        ));
-    }
+    let clean_name = sanitize_filename(filename)
+        .ok_or_else(|| AppError::BadRequest("attachment filename must not be empty".into()))?;
     let _lock = card_write_lock();
     let (board_id, _list_id) = find_board_and_list(data_dir, card_id)?;
     let before = crate::store::cards::content_snapshot(data_dir, card_id)?;
@@ -115,7 +118,7 @@ pub fn create_attachment(
     // before this leaves only the binary, which `store::gc` reclaims.
     let att = Attachment {
         id: att_id.clone(),
-        filename: clean_name.to_string(),
+        filename: clean_name,
         size: data.len() as u64,
         content_type: content_type.to_string(),
         created_at: now_timestamp(),
@@ -166,16 +169,15 @@ pub fn delete_attachment(data_dir: &Path, card_id: &str, att_id: &str) -> Result
     // Remove the sidecar first (the completeness marker), then the blobs.
     track("deleted", &sidecar);
     fs::remove_file(&sidecar)?;
-    let att_file = att_dir.join(att_id);
-    let thumb_file = att_dir.join(format!("{att_id}_thumb"));
-    if att_file.exists() {
-        track("deleted", &att_file);
+    for blob in [
+        att_dir.join(att_id),
+        att_dir.join(format!("{att_id}_thumb")),
+    ] {
+        if blob.exists() {
+            track("deleted", &blob);
+        }
+        let _ = fs::remove_file(&blob);
     }
-    let _ = fs::remove_file(&att_file);
-    if thumb_file.exists() {
-        track("deleted", &thumb_file);
-    }
-    let _ = fs::remove_file(&thumb_file);
     remove_dir_if_empty(&att_dir);
     if let Some(parent) = att_dir.parent() {
         remove_dir_if_empty(parent);
@@ -231,8 +233,7 @@ pub fn copy_attachment_blob(
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
-    let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("att");
-    let tmp = dest.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+    let tmp = tmp_sibling(dest);
     fs::copy(&src, &tmp).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
     })?;
@@ -256,6 +257,21 @@ mod tests {
         let d = TempDir::new().unwrap();
         drain_file_ops(d.path());
         d
+    }
+
+    #[test]
+    fn sanitize_filename_keeps_a_clean_basename() {
+        assert_eq!(
+            sanitize_filename("dir/sub/a b.txt").as_deref(),
+            Some("a b.txt")
+        );
+        assert_eq!(
+            sanitize_filename(" x\u{7}y.pdf ").as_deref(),
+            Some("xy.pdf")
+        );
+        for unusable in ["", "  ", "\u{1}", "a/..", "/", "."] {
+            assert_eq!(sanitize_filename(unusable), None, "{unusable:?}");
+        }
     }
 
     #[test]

@@ -6,6 +6,9 @@ const BASE = "/api";
 export const NETWORK_ERROR_MESSAGE =
   "Could not reach the server. Check your connection and try again.";
 
+/// Gateway errors: the proxy is up but the server behind it is not.
+const isGatewayStatus = (status: number) => status === 502 || status === 503 || status === 504;
+
 export class ApiError extends Error {
   readonly status: number;
   readonly network: boolean;
@@ -18,9 +21,7 @@ export class ApiError extends Error {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "ApiError";
     this.status = status;
-    this.network =
-      options?.network ??
-      (status === 0 || status === 502 || status === 503 || status === 504);
+    this.network = options?.network ?? (status === 0 || isGatewayStatus(status));
   }
 }
 
@@ -73,14 +74,17 @@ function markUnreachable(seq: number, keepalive?: boolean): void {
   setServerUnreachable(true);
 }
 
+/// Unreachable as of now: responses to requests already in flight can't undo it.
+function markUnreachableNow(): void {
+  lastFailureSeq = ++requestSeq;
+  setServerUnreachable(true);
+}
+
 export function reportActionError(err: unknown, prefix?: string): void {
   const detail = errorMessage(err);
   const msg = prefix ? `${prefix}: ${detail}` : detail;
   actionErrorIsNetwork = isNetworkError(err);
-  if (actionErrorIsNetwork) {
-    lastFailureSeq = ++requestSeq;
-    setServerUnreachable(true);
-  }
+  if (actionErrorIsNetwork) markUnreachableNow();
   setActionError(msg);
 }
 
@@ -97,10 +101,7 @@ export function resetNetworkState(): void {
 }
 
 if (typeof window !== "undefined") {
-  window.addEventListener("offline", () => {
-    lastFailureSeq = ++requestSeq;
-    setServerUnreachable(true);
-  });
+  window.addEventListener("offline", markUnreachableNow);
   window.addEventListener("online", () => triggerReconnect());
 }
 
@@ -121,10 +122,7 @@ async function fetchResponse(url: string, init: RequestInit, seq: number): Promi
       /* non-JSON error body */
     }
     const isGatewayOrDeadProxy =
-      res.status === 502 ||
-      res.status === 503 ||
-      res.status === 504 ||
-      (res.status >= 500 && !bodyError && !res.statusText);
+      isGatewayStatus(res.status) || (res.status >= 500 && !bodyError && !res.statusText);
     if (isGatewayOrDeadProxy) markUnreachable(seq, init.keepalive);
     else markReachable(seq, init.keepalive);
     const message = bodyError || res.statusText || NETWORK_ERROR_MESSAGE;
@@ -143,6 +141,9 @@ async function parseJson<T>(res: Response, seq: number, keepalive?: boolean): Pr
     throw new ApiError(NETWORK_ERROR_MESSAGE, 0, { network: true, cause });
   }
 }
+
+/// Options for a request with a JSON body.
+const withJson = (method: "POST" | "PUT", data: unknown): RequestInit => ({ method, body: JSON.stringify(data) });
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const seq = ++requestSeq;
@@ -163,11 +164,7 @@ export const api = {
 
   getSettings: () => request<Settings>("/settings"),
 
-  updateSettings: (data: UpdateSettingsPayload) =>
-    request<Settings>("/settings", {
-      method: "PUT",
-      body: JSON.stringify(data),
-    }),
+  updateSettings: (data: UpdateSettingsPayload) => request<Settings>("/settings", withJson("PUT", data)),
 
   runMirror: () => request<MirrorStatus>("/mirror/run", { method: "POST" }),
 
@@ -176,66 +173,35 @@ export const api = {
   /// With stats; `today` (local `YYYY-MM-DD`) defines "overdue".
   listBoards: (today?: string) => request<Board[]>(today ? `/boards?today=${today}` : "/boards"),
 
-  createBoard: (title: string) =>
-    request<Board>("/boards", {
-      method: "POST",
-      body: JSON.stringify({ title }),
-    }),
+  createBoard: (title: string) => request<Board>("/boards", withJson("POST", { title })),
 
   getBoard: (id: string) => request<BoardDetail>(`/boards/${id}`),
 
   updateBoard: (id: string, data: { title?: string; color?: string | null; archived?: boolean; mode?: BoardMode }) =>
-    request<Board>(`/boards/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(data),
-    }),
+    request<Board>(`/boards/${id}`, withJson("PUT", data)),
 
-  archiveBoard: (id: string) =>
-    request<Board>(`/boards/${id}`, {
-      method: "PUT",
-      body: JSON.stringify({ archived: true }),
-    }),
+  archiveBoard: (id: string) => request<Board>(`/boards/${id}`, withJson("PUT", { archived: true })),
 
-  restoreBoard: (id: string) =>
-    request<Board>(`/boards/${id}`, {
-      method: "PUT",
-      body: JSON.stringify({ archived: false }),
-    }),
+  restoreBoard: (id: string) => request<Board>(`/boards/${id}`, withJson("PUT", { archived: false })),
 
-  deleteBoard: (id: string) =>
-    request<void>(`/boards/${id}`, { method: "DELETE" }),
+  deleteBoard: (id: string) => request<void>(`/boards/${id}`, { method: "DELETE" }),
 
   listArchivedBoards: () => request<Board[]>("/boards/archive"),
 
-  reorderBoards: (ids: string[]) =>
-    request<void>("/boards/order", {
-      method: "PUT",
-      body: JSON.stringify({ ids }),
-    }),
+  reorderBoards: (ids: string[]) => request<void>("/boards/order", withJson("PUT", { ids })),
 
-  getArchivedCards: (boardId: string) =>
-    request<Card[]>(`/boards/${boardId}/archive`),
+  getArchivedCards: (boardId: string) => request<Card[]>(`/boards/${boardId}/archive`),
 
   createList: (boardId: string, title: string) =>
-    request<ListWithCards>(`/boards/${boardId}/lists`, {
-      method: "POST",
-      body: JSON.stringify({ title }),
-    }),
+    request<ListWithCards>(`/boards/${boardId}/lists`, withJson("POST", { title })),
 
   updateList: (id: string, data: { title?: string; position?: number; collapsed?: boolean }) =>
-    request<ListWithCards>(`/lists/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(data),
-    }),
+    request<ListWithCards>(`/lists/${id}`, withJson("PUT", data)),
 
-  deleteList: (id: string) =>
-    request<void>(`/lists/${id}`, { method: "DELETE" }),
+  deleteList: (id: string) => request<void>(`/lists/${id}`, { method: "DELETE" }),
 
   createCard: (listId: string, title: string, extra?: { label_ids?: string[]; due_date?: string }) =>
-    request<Card>(`/lists/${listId}/cards`, {
-      method: "POST",
-      body: JSON.stringify({ title, ...extra }),
-    }),
+    request<Card>(`/lists/${listId}/cards`, withJson("POST", { title, ...extra })),
 
   updateCard: (
     id: string,
@@ -249,23 +215,12 @@ export const api = {
       due_date?: string | null;
       checklist?: ChecklistItem[];
     }
-  ) =>
-    request<Card>(`/cards/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(data),
-    }),
+  ) => request<Card>(`/cards/${id}`, withJson("PUT", data)),
 
-  archiveCard: (id: string) =>
-    request<Card>(`/cards/${id}`, {
-      method: "PUT",
-      body: JSON.stringify({ archived: true }),
-    }),
+  archiveCard: (id: string) => request<Card>(`/cards/${id}`, withJson("PUT", { archived: true })),
 
   restoreCard: (id: string, listId?: string) =>
-    request<Card>(`/cards/${id}`, {
-      method: "PUT",
-      body: JSON.stringify({ archived: false, ...(listId ? { list_id: listId } : {}) }),
-    }),
+    request<Card>(`/cards/${id}`, withJson("PUT", { archived: false, ...(listId ? { list_id: listId } : {}) })),
 
   getCardHistory: (id: string) => request<CardHistory>(`/cards/${id}/history`),
 
@@ -279,30 +234,19 @@ export const api = {
     a.remove();
   },
 
-  deleteCard: (id: string) =>
-    request<void>(`/cards/${id}`, { method: "DELETE" }),
+  deleteCard: (id: string) => request<void>(`/cards/${id}`, { method: "DELETE" }),
 
   createLabel: (boardId: string, name: string, color?: string) =>
-    request<Label>(`/boards/${boardId}/labels`, {
-      method: "POST",
-      body: JSON.stringify(color ? { name, color } : { name }),
-    }),
+    request<Label>(`/boards/${boardId}/labels`, withJson("POST", color ? { name, color } : { name })),
 
   /// `merge`: confirmed merge into a same-named label (409 without it).
   updateLabel: (id: string, data: { name?: string; color?: string; merge?: boolean }) =>
-    request<Label>(`/labels/${id}`, {
-      method: "PUT",
-      body: JSON.stringify(data),
-    }),
+    request<Label>(`/labels/${id}`, withJson("PUT", data)),
 
   reorderLabels: (boardId: string, ids: string[]) =>
-    request<void>(`/boards/${boardId}/labels/order`, {
-      method: "PUT",
-      body: JSON.stringify({ ids }),
-    }),
+    request<void>(`/boards/${boardId}/labels/order`, withJson("PUT", { ids })),
 
-  deleteLabel: (id: string) =>
-    request<void>(`/labels/${id}`, { method: "DELETE" }),
+  deleteLabel: (id: string) => request<void>(`/labels/${id}`, { method: "DELETE" }),
 
   uploadAttachment: async (cardId: string, file: File): Promise<Attachment> => {
     const seq = ++requestSeq;
@@ -323,23 +267,18 @@ export const api = {
 
   /// Replaces any draft. `keepalive`: still sent while the page unloads.
   saveDraft: (d: Draft, keepalive = false) =>
-    request<void>(`/draft/${d.card_id}`, { method: "PUT", body: JSON.stringify(d), keepalive }),
+    request<void>(`/draft/${d.card_id}`, { ...withJson("PUT", d), keepalive }),
 
   /// Only removes it if it's this card's.
   deleteDraft: (cardId: string) => request<void>(`/draft/${cardId}`, { method: "DELETE" }),
 
   /// Copies attachment `attId` of card `fromCard` onto `cardId` (pasting an inline image across cards).
   copyAttachment: (cardId: string, fromCard: string, attId: string) =>
-    request<Attachment>(`/cards/${cardId}/attachments/copy`, {
-      method: "POST",
-      body: JSON.stringify({ from_card: fromCard, att_id: attId }),
-    }),
+    request<Attachment>(`/cards/${cardId}/attachments/copy`, withJson("POST", { from_card: fromCard, att_id: attId })),
 
-  getAttachmentUrl: (cardId: string, attId: string) =>
-    `${BASE}/cards/${cardId}/attachments/${attId}`,
+  getAttachmentUrl: (cardId: string, attId: string) => `${BASE}/cards/${cardId}/attachments/${attId}`,
 
-  getAttachmentThumbUrl: (cardId: string, attId: string) =>
-    `${BASE}/cards/${cardId}/attachments/${attId}/thumb`,
+  getAttachmentThumbUrl: (cardId: string, attId: string) => `${BASE}/cards/${cardId}/attachments/${attId}/thumb`,
 
   deleteAttachment: (cardId: string, attId: string) =>
     request<void>(`/cards/${cardId}/attachments/${attId}`, { method: "DELETE" }),

@@ -7,8 +7,8 @@ use crate::errors::AppError;
 use crate::models::{CardPatch, Label};
 use crate::store::boards::{read_board_file, write_board_file, BoardFile};
 use crate::store::cards::update_card;
-use crate::store::io::read_json;
-use crate::store::paths::{board_dir, check_id, is_valid_hex_color};
+use crate::store::io::{is_gone, read_json, warn_skip};
+use crate::store::paths::{board_json, check_hex_color, check_id, check_non_empty};
 use crate::store::walk;
 
 /// Distinct pastel colors for labels, arranged for max visual separation on sequential assignment.
@@ -56,15 +56,9 @@ pub fn create_label(
     name: &str,
     color: Option<&str>,
 ) -> Result<(Label, bool), AppError> {
-    if name.trim().is_empty() {
-        return Err(AppError::BadRequest("label name must not be empty".into()));
-    }
+    check_non_empty(name, "label name")?;
     if let Some(hex) = color {
-        if !is_valid_hex_color(hex) {
-            return Err(AppError::BadRequest(
-                "color must be in #RRGGBB format".into(),
-            ));
-        }
+        check_hex_color(hex)?;
     }
     let mut bf = read_board_file(data_dir, board_id)?;
     if let Some(existing) = same_label(&bf.labels, name, "") {
@@ -98,16 +92,10 @@ pub fn update_label(
         ));
     }
     if let Some(n) = name {
-        if n.trim().is_empty() {
-            return Err(AppError::BadRequest("label name must not be empty".into()));
-        }
+        check_non_empty(n, "label name")?;
     }
     if let Some(hex) = color {
-        if !is_valid_hex_color(hex) {
-            return Err(AppError::BadRequest(
-                "color must be in #RRGGBB format".into(),
-            ));
-        }
+        check_hex_color(hex)?;
     }
     let mut bf = read_board_file(data_dir, board_id)?;
     if !bf.labels.iter().any(|l| l.id == label_id) {
@@ -115,34 +103,34 @@ pub fn update_label(
     }
     // Renamed onto another label: merge into that one — only when asked to
     // (destructive: the renamed label is removed, its cards relabelled).
-    let other = name.and_then(|n| same_label(&bf.labels, n, label_id));
-    if let (Some(o), false) = (other, merge) {
-        return Err(AppError::Conflict(format!(
-            "A label named \"{}\" exists; renaming merges into it (send merge: true)",
-            o.name
-        )));
-    }
-    let target_id = other.map_or(label_id, |l| &l.id).to_string();
-    for l in bf.labels.iter_mut().filter(|l| l.id == target_id) {
-        if let Some(n) = name {
-            l.name = n.to_string();
+    let target_id = match name.and_then(|n| same_label(&bf.labels, n, label_id)) {
+        Some(other) if !merge => {
+            return Err(AppError::Conflict(format!(
+                "A label named \"{}\" exists; renaming merges into it (send merge: true)",
+                other.name
+            )))
         }
-        if let Some(hex) = color {
-            l.color = hex.to_string();
-        }
-    }
-    let updated = bf
+        Some(other) => other.id.clone(),
+        None => label_id.to_string(),
+    };
+    let target = bf
         .labels
-        .iter()
+        .iter_mut()
         .find(|l| l.id == target_id)
-        .cloned()
-        .unwrap();
-    if target_id != label_id {
+        .expect("target is the label itself or a found namesake");
+    if let Some(n) = name {
+        target.name = n.to_string();
+    }
+    if let Some(hex) = color {
+        target.color = hex.to_string();
+    }
+    let updated = target.clone();
+    if target_id == label_id {
+        write_board_file(data_dir, &bf)?;
+    } else {
         bf.labels.retain(|l| l.id != label_id);
         write_board_file(data_dir, &bf)?;
         relabel_cards(data_dir, board_id, label_id, &target_id)?;
-    } else {
-        write_board_file(data_dir, &bf)?;
     }
     Ok(updated)
 }
@@ -159,13 +147,7 @@ fn relabel_cards(data_dir: &Path, board_id: &str, from: &str, to: &str) -> Resul
         .iter()
         .filter(|c| c.label_ids.iter().any(|id| id == from))
     {
-        let mut ids: Vec<String> = Vec::new();
-        for id in &card.label_ids {
-            let id = if id == from { to } else { id };
-            if !ids.iter().any(|i| i == id) {
-                ids.push(id.to_string());
-            }
-        }
+        let ids = replace_label_id(&card.label_ids, from, to);
         let patch = CardPatch {
             label_ids: Some(&ids),
             ..Default::default()
@@ -173,6 +155,18 @@ fn relabel_cards(data_dir: &Path, board_id: &str, from: &str, to: &str) -> Resul
         update_card(data_dir, &card.id, patch)?;
     }
     Ok(())
+}
+
+/// `ids` with `from` replaced by `to`, keeping the first of any duplicates.
+fn replace_label_id(ids: &[String], from: &str, to: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let id = if id == from { to } else { id };
+        if !out.iter().any(|i| i == id) {
+            out.push(id.to_string());
+        }
+    }
+    out
 }
 
 /// Reorder a board's labels to match `ids`. Ids not in the board are ignored;
@@ -200,15 +194,15 @@ pub fn delete_label(data_dir: &Path, board_id: &str, label_id: &str) -> Result<(
 /// Find the board_id that owns the given label_id (scans all boards).
 fn find_board_for_label(data_dir: &Path, label_id: &str) -> Result<String, AppError> {
     check_id(label_id)?;
-    for board_id in crate::store::walk::board_ids(data_dir)? {
-        let board_json = board_dir(data_dir, &board_id).join("board.json");
+    for board_id in walk::board_ids(data_dir)? {
+        let path = board_json(data_dir, &board_id);
         // Skip a corrupt board.json instead of failing the whole label op —
         // the label's real owner may be another board.
-        let bf: BoardFile = match read_json(&board_json) {
+        let bf: BoardFile = match read_json(&path) {
             Ok(bf) => bf,
-            Err(e) if crate::store::io::is_gone(&e) => continue,
+            Err(e) if is_gone(&e) => continue,
             Err(e) => {
-                crate::store::io::warn_skip(data_dir, &board_json, "board", &e);
+                warn_skip(data_dir, &path, "board", &e);
                 continue;
             }
         };
@@ -545,6 +539,20 @@ mod tests {
         let d = tmp();
         let err = reorder_labels(d.path(), "fake", &[]).unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
+    }
+
+    #[test]
+    fn replace_label_id_keeps_order_and_drops_the_resulting_duplicate() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            replace_label_id(&ids(&["a", "from", "b"]), "from", "to"),
+            ids(&["a", "to", "b"])
+        );
+        assert_eq!(
+            replace_label_id(&ids(&["to", "x", "from"]), "from", "to"),
+            ids(&["to", "x"])
+        );
+        assert_eq!(replace_label_id(&ids(&["x"]), "from", "to"), ids(&["x"]));
     }
 
     #[test]

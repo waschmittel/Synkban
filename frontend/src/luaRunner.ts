@@ -18,6 +18,15 @@ const pending = new Map<
 
 let fallbackFactory: LuaFactory | null = null;
 
+/// Resolves every pending run with `error` (the worker is gone).
+function failPending(error: string) {
+  for (const [id, entry] of pending) {
+    clearTimeout(entry.timer);
+    pending.delete(id);
+    entry.resolve({ output: null, error });
+  }
+}
+
 function getWorker(): Worker {
   if (!worker) {
     worker = new Worker(new URL("./luaWorker.ts", import.meta.url), { type: "module" });
@@ -30,12 +39,7 @@ function getWorker(): Worker {
       entry.resolve({ output, error });
     };
     worker.onerror = (event) => {
-      const msg = event.message || "Lua worker error";
-      for (const [id, entry] of pending) {
-        clearTimeout(entry.timer);
-        pending.delete(id);
-        entry.resolve({ output: null, error: msg });
-      }
+      failPending(event.message || "Lua worker error");
       worker?.terminate();
       worker = null;
     };
@@ -60,14 +64,7 @@ export async function runLua(code: string, timeoutMs = 1500): Promise<LuaEvalRes
     const id = nextId++;
     const timer = setTimeout(() => {
       // Kill the worker outright so even tight loops that bypass hooks stop.
-      for (const [pid, entry] of pending) {
-        clearTimeout(entry.timer);
-        pending.delete(pid);
-        entry.resolve({
-          output: null,
-          error: LUA_TIMEOUT_MSG,
-        });
-      }
+      failPending(LUA_TIMEOUT_MSG);
       w.terminate();
       if (worker === w) worker = null;
     }, timeoutMs);

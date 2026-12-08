@@ -1,10 +1,9 @@
-/// Native ProseMirror syntax highlighting and caret-anchored autocompletion
-/// for `lua_block` nodes (ADR-0028). Zero external dependencies.
+/// Native ProseMirror syntax highlighting and autocompletion candidates for
+/// `lua_block` nodes (ADR-0028; the popup is `luaCompletionPopup.ts`). Zero
+/// external dependencies.
 
-import { Plugin, TextSelection, type EditorState } from "prosemirror-state";
-import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
-import { hidePopoverSafe, positionFloating, showPopoverSafe } from "./floatingPopup";
-import { onOverlayOpen } from "./overlayLayers";
+import { Plugin, type EditorState } from "prosemirror-state";
+import { Decoration, DecorationSet } from "prosemirror-view";
 import { schema } from "./schema";
 
 export type LuaTokenType =
@@ -168,7 +167,14 @@ const STDLIB_MEMBER_SETS: Record<string, Set<string>> = Object.fromEntries(
   ]),
 );
 
-function matchLongBracket(code: string, start: number): { end: number; closed: boolean } | null {
+interface Scanned {
+  end: number;
+  /// False when the string or comment runs to the end of the code unterminated.
+  closed: boolean;
+}
+
+/// A long bracket `[[ … ]]` / `[==[ … ]==]` at `start`, or null.
+function matchLongBracket(code: string, start: number): Scanned | null {
   if (code[start] !== "[") return null;
   let eq = 0;
   let i = start + 1;
@@ -204,168 +210,109 @@ function isIdentCont(ch: string): boolean {
   return isIdentStart(ch) || isDigit(ch);
 }
 
+function isSpace(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "\r" || ch === "\n";
+}
+
+const TWO_CHAR_OPS = new Set(["..", "==", "~=", "<=", ">=", "//", "<<", ">>", "::"]);
+
+function skipWhile(code: string, i: number, test: (ch: string) => boolean): number {
+  while (i < code.length && test(code[i])) i++;
+  return i;
+}
+
+/// `--[[ … ]]` or `-- …` up to (not including) the line end; a line comment
+/// is closed once its line ends.
+function scanComment(code: string, start: number): Scanned {
+  const long = matchLongBracket(code, start + 2);
+  if (long) return long;
+  const nl = code.indexOf("\n", start + 2);
+  return nl === -1 ? { end: code.length, closed: false } : { end: nl, closed: true };
+}
+
+/// `"…"` or `'…'` with backslash escapes; a newline ends it unclosed.
+function scanShortString(code: string, start: number): Scanned {
+  const quote = code[start];
+  let i = start + 1;
+  while (i < code.length) {
+    const c = code[i];
+    if (c === "\n") break;
+    if (c === "\\") {
+      i += i + 1 < code.length ? 2 : 1;
+      continue;
+    }
+    i++;
+    if (c === quote) return { end: i, closed: true };
+  }
+  return { end: i, closed: false };
+}
+
+/// Decimal (`1`, `2.5`, `.5`, `3e-2`) or hex (`0xFF`, `0x1.8p3`) number.
+function scanNumber(code: string, start: number): number {
+  const hex = code[start] === "0" && (code[start + 1] === "x" || code[start + 1] === "X");
+  const digit = hex ? isHexDigit : isDigit;
+  let i = skipWhile(code, hex ? start + 2 : start, digit);
+  // A fraction — after a decimal, not the `..` concatenation operator.
+  if (code[i] === "." && (hex || code[i + 1] !== ".")) i = skipWhile(code, i + 1, digit);
+  const [exp, EXP] = hex ? ["p", "P"] : ["e", "E"];
+  if (code[i] === exp || code[i] === EXP) {
+    i++;
+    if (code[i] === "+" || code[i] === "-") i++;
+    i = skipWhile(code, i, isDigit);
+  }
+  return i;
+}
+
+/// Keywords, builtins and members of a stdlib module (`math.floor`, written
+/// without spaces) are highlighted; other names are plain identifiers.
+function identType(tokens: LuaToken[], text: string, start: number): LuaTokenType {
+  const dot = tokens[tokens.length - 1];
+  const mod = tokens[tokens.length - 2];
+  const stdlibMember =
+    dot?.type === "op" &&
+    dot.text === "." &&
+    dot.to === start &&
+    mod?.to === dot.from &&
+    STDLIB_MEMBER_SETS[mod.text]?.has(text);
+  if (stdlibMember) return "builtin";
+  if (KEYWORD_SET.has(text)) return "keyword";
+  return BUILTIN_SET.has(text) ? "builtin" : "ident";
+}
+
 /// Tokenizes a Lua 5.4 source string for syntax highlighting and identifier
 /// scraping. Preserves exact UTF-16 character offsets for ProseMirror.
 export function tokenizeLua(code: string): LuaToken[] {
   const tokens: LuaToken[] = [];
+  const push = (type: LuaTokenType, from: number, to: number) =>
+    tokens.push({ type, from, to, text: code.slice(from, to) });
+  const pushScanned = (type: "comment" | "string", from: number, { end, closed }: Scanned) =>
+    tokens.push({ type, from, to: end, text: code.slice(from, end), closed });
+
   let i = 0;
-  const len = code.length;
-
-  while (i < len) {
+  while (i < code.length) {
     const ch = code[i];
-    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+    if (isSpace(ch)) {
       i++;
       continue;
     }
-
-    // Comments: `--[[...]]` or `--...`
+    const start = i;
+    const longString = matchLongBracket(code, start);
     if (ch === "-" && code[i + 1] === "-") {
-      const long = matchLongBracket(code, i + 2);
-      if (long) {
-        tokens.push({
-          type: "comment",
-          from: i,
-          to: long.end,
-          text: code.slice(i, long.end),
-          closed: long.closed,
-        });
-        i = long.end;
-      } else {
-        const nl = code.indexOf("\n", i + 2);
-        const end = nl === -1 ? len : nl;
-        tokens.push({
-          type: "comment",
-          from: i,
-          to: end,
-          text: code.slice(i, end),
-          closed: nl !== -1,
-        });
-        i = end;
-      }
-      continue;
+      pushScanned("comment", start, scanComment(code, start));
+    } else if (longString) {
+      pushScanned("string", start, longString);
+    } else if (ch === '"' || ch === "'") {
+      pushScanned("string", start, scanShortString(code, start));
+    } else if (isDigit(ch) || (ch === "." && isDigit(code[i + 1] ?? ""))) {
+      push("number", start, scanNumber(code, start));
+    } else if (isIdentStart(ch)) {
+      const end = skipWhile(code, start + 1, isIdentCont);
+      const text = code.slice(start, end);
+      tokens.push({ type: identType(tokens, text, start), from: start, to: end, text });
+    } else {
+      push("op", start, start + (TWO_CHAR_OPS.has(code.slice(start, start + 2)) ? 2 : 1));
     }
-
-    // Long strings: `[[...]]`, `[=[...]=]`
-    const longStr = matchLongBracket(code, i);
-    if (longStr) {
-      tokens.push({
-        type: "string",
-        from: i,
-        to: longStr.end,
-        text: code.slice(i, longStr.end),
-        closed: longStr.closed,
-      });
-      i = longStr.end;
-      continue;
-    }
-
-    // Short strings: `"..."` or `'...'`
-    if (ch === '"' || ch === "'") {
-      const start = i;
-      i++;
-      let closed = false;
-      while (i < len) {
-        const c = code[i];
-        if (c === "\n") break;
-        if (c === "\\") {
-          i += i + 1 < len ? 2 : 1;
-          continue;
-        }
-        if (c === ch) {
-          closed = true;
-          i++;
-          break;
-        }
-        i++;
-      }
-      tokens.push({
-        type: "string",
-        from: start,
-        to: i,
-        text: code.slice(start, i),
-        closed,
-      });
-      continue;
-    }
-
-    // Numbers: hex or decimal
-    if (isDigit(ch) || (ch === "." && isDigit(code[i + 1] ?? ""))) {
-      const start = i;
-      if (ch === "0" && (code[i + 1] === "x" || code[i + 1] === "X")) {
-        i += 2;
-        while (i < len && isHexDigit(code[i])) i++;
-        if (code[i] === ".") {
-          i++;
-          while (i < len && isHexDigit(code[i])) i++;
-        }
-        if (code[i] === "p" || code[i] === "P") {
-          i++;
-          if (code[i] === "+" || code[i] === "-") i++;
-          while (i < len && isDigit(code[i])) i++;
-        }
-      } else {
-        while (i < len && isDigit(code[i])) i++;
-        if (code[i] === "." && code[i + 1] !== ".") {
-          i++;
-          while (i < len && isDigit(code[i])) i++;
-        }
-        if (code[i] === "e" || code[i] === "E") {
-          i++;
-          if (code[i] === "+" || code[i] === "-") i++;
-          while (i < len && isDigit(code[i])) i++;
-        }
-      }
-      tokens.push({ type: "number", from: start, to: i, text: code.slice(start, i) });
-      continue;
-    }
-
-    // Identifiers, keywords, builtins, and stdlib members
-    if (isIdentStart(ch)) {
-      const start = i;
-      i++;
-      while (i < len && isIdentCont(code[i])) i++;
-      const text = code.slice(start, i);
-      const prev1 = tokens[tokens.length - 1];
-      const prev2 = tokens[tokens.length - 2];
-      let type: LuaTokenType = "ident";
-      if (
-        prev1?.type === "op" &&
-        prev1.text === "." &&
-        prev2 &&
-        STDLIB_MEMBER_SETS[prev2.text]?.has(text) &&
-        prev1.to === start &&
-        prev2.to === prev1.from
-      ) {
-        type = "builtin";
-      } else if (KEYWORD_SET.has(text)) {
-        type = "keyword";
-      } else if (BUILTIN_SET.has(text)) {
-        type = "builtin";
-      }
-      tokens.push({ type, from: start, to: i, text });
-      continue;
-    }
-
-    // Multi-character operators
-    const two = code.slice(i, i + 2);
-    if (
-      two === ".." ||
-      two === "==" ||
-      two === "~=" ||
-      two === "<=" ||
-      two === ">=" ||
-      two === "//" ||
-      two === "<<" ||
-      two === ">>" ||
-      two === "::"
-    ) {
-      tokens.push({ type: "op", from: i, to: i + 2, text: two });
-      i += 2;
-      continue;
-    }
-
-    tokens.push({ type: "op", from: i, to: i + 1, text: ch });
-    i++;
+    i = tokens[tokens.length - 1].to;
   }
 
   return tokens;
@@ -375,64 +322,45 @@ export function tokenizeLua(code: string): LuaToken[] {
 /// ignoring any identifier currently being edited at `caretOffset`.
 function extractLocalNames(tokens: LuaToken[], caretOffset?: number): string[] {
   const names = new Set<string>();
-  const skip = (idx: number) => {
+  const skipComments = (idx: number) => {
     while (idx < tokens.length && tokens[idx].type === "comment") idx++;
     return idx;
   };
+  const isOp = (idx: number, text: string) => tokens[idx]?.type === "op" && tokens[idx].text === text;
   const addIdent = (tok: LuaToken | undefined) => {
     if (!tok || tok.type !== "ident") return;
     if (caretOffset !== undefined && tok.from <= caretOffset && caretOffset <= tok.to) return;
     names.add(tok.text);
   };
+  /// Adds the names of `a, b, c` starting at `j`, up to the `stop` operator.
+  const addNameList = (j: number, stop?: string) => {
+    while (j < tokens.length && !(stop && isOp(j, stop))) {
+      addIdent(tokens[j]);
+      j = skipComments(j + 1);
+      if (!isOp(j, ",")) break;
+      j = skipComments(j + 1);
+    }
+  };
 
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
-    if (t.type !== "keyword") continue;
-
+  tokens.forEach((t, i) => {
+    if (t.type !== "keyword") return;
+    let j = skipComments(i + 1);
     if (t.text === "local") {
-      let j = skip(i + 1);
-      if (tokens[j]?.type === "keyword" && tokens[j].text === "function") {
-        j = skip(j + 1);
-        addIdent(tokens[j]);
-        continue;
-      }
-      while (j < tokens.length) {
-        addIdent(tokens[j]);
-        j = skip(j + 1);
-        if (tokens[j]?.type === "op" && tokens[j].text === ",") {
-          j = skip(j + 1);
-        } else {
-          break;
-        }
-      }
+      // `local function f` or `local a, b`
+      if (tokens[j]?.type === "keyword" && tokens[j].text === "function") addIdent(tokens[skipComments(j + 1)]);
+      else addNameList(j);
     } else if (t.text === "function") {
-      let j = skip(i + 1);
+      // `function f(a, b)`
       if (tokens[j]?.type === "ident") {
         addIdent(tokens[j]);
-        j = skip(j + 1);
+        j = skipComments(j + 1);
       }
-      if (tokens[j]?.type === "op" && tokens[j].text === "(") {
-        j = skip(j + 1);
-        while (j < tokens.length && !(tokens[j].type === "op" && tokens[j].text === ")")) {
-          addIdent(tokens[j]);
-          j = skip(j + 1);
-          if (tokens[j]?.type === "op" && tokens[j].text === ",") j = skip(j + 1);
-          else if (!(tokens[j]?.type === "op" && tokens[j].text === ")")) break;
-        }
-      }
+      if (isOp(j, "(")) addNameList(skipComments(j + 1), ")");
     } else if (t.text === "for") {
-      let j = skip(i + 1);
-      while (j < tokens.length) {
-        addIdent(tokens[j]);
-        j = skip(j + 1);
-        if (tokens[j]?.type === "op" && tokens[j].text === ",") {
-          j = skip(j + 1);
-        } else {
-          break;
-        }
-      }
+      // `for i, v`
+      addNameList(j);
     }
-  }
+  });
   return [...names];
 }
 
@@ -444,6 +372,29 @@ function insideCommentOrString(tokens: LuaToken[], offset: number): boolean {
   return false;
 }
 
+/// The last non-comment token ending at or before `pos`.
+function tokenBefore(tokens: LuaToken[], pos: number): LuaToken | undefined {
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const t = tokens[i];
+    if (t.type !== "comment" && t.to <= pos) return t;
+  }
+  return undefined;
+}
+
+/// Null when nothing but the already typed word itself would be offered.
+function completionResult(items: LuaCompletionItem[], prefix: string, offset: number): LuaCompletionResult | null {
+  if (items.length === 0 || (items.length === 1 && items[0].label === prefix)) return null;
+  return { from: offset - prefix.length, to: offset, items };
+}
+
+function stdlibMemberCompletions(mod: string, prefix: string, offset: number): LuaCompletionResult | null {
+  const low = prefix.toLowerCase();
+  const items: LuaCompletionItem[] = (LUA_STDLIB_MEMBERS[mod] ?? [])
+    .filter((m) => m.label.toLowerCase().startsWith(low))
+    .map((m) => ({ label: m.label, insert: m.label, kind: "builtin", detail: m.detail }));
+  return completionResult(items, prefix, offset);
+}
+
 /// Computes Lua autocompletion candidates at UTF-16 `offset` within `code`, or
 /// `null` when inside comments/strings or when nothing useful matches.
 export function luaCompletionsAt(code: string, offset: number): LuaCompletionResult | null {
@@ -452,17 +403,7 @@ export function luaCompletionsAt(code: string, offset: number): LuaCompletionRes
 
   const before = code.slice(0, offset);
   const memberMatch = before.match(/(?:^|[^A-Za-z0-9_.])(math|string|table|utf8|os)\.([A-Za-z_]\w*)?$/);
-  if (memberMatch) {
-    const mod = memberMatch[1];
-    const prefix = memberMatch[2] ?? "";
-    const low = prefix.toLowerCase();
-    const members = LUA_STDLIB_MEMBERS[mod] ?? [];
-    const items: LuaCompletionItem[] = members
-      .filter((m) => m.label.toLowerCase().startsWith(low))
-      .map((m) => ({ label: m.label, insert: m.label, kind: "builtin", detail: m.detail }));
-    if (items.length === 0 || (items.length === 1 && items[0].label === prefix)) return null;
-    return { from: offset - prefix.length, to: offset, items };
-  }
+  if (memberMatch) return stdlibMemberCompletions(memberMatch[1], memberMatch[2] ?? "", offset);
 
   const identMatch = before.match(/([A-Za-z_]\w*)$/);
   if (!identMatch) return null;
@@ -474,42 +415,23 @@ export function luaCompletionsAt(code: string, offset: number): LuaCompletionRes
   // Don't offer globals right after an arbitrary member dot like `foo.ba`.
   if (before[prefixStart - 1] === ".") return null;
   // Don't pop up while naming a new variable, function, or loop counter.
-  let prevTok: LuaToken | undefined;
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    const t = tokens[i];
-    if (t.type === "comment" || t.to > prefixStart) continue;
-    prevTok = t;
-    break;
-  }
+  const prevTok = tokenBefore(tokens, prefixStart);
   if (prevTok?.type === "keyword" && (prevTok.text === "local" || prevTok.text === "function" || prevTok.text === "for")) {
     return null;
   }
 
   const low = prefix.toLowerCase();
-  const seen = new Set<string>();
   const items: LuaCompletionItem[] = [];
-
-  for (const name of extractLocalNames(tokens, offset)) {
-    if (!seen.has(name) && name.toLowerCase().startsWith(low)) {
-      seen.add(name);
-      items.push({ label: name, insert: name, kind: "local" });
-    }
-  }
-  for (const b of LUA_BUILTINS) {
-    if (!seen.has(b.label) && b.label.toLowerCase().startsWith(low)) {
-      seen.add(b.label);
-      items.push({ label: b.label, insert: b.label, kind: "builtin", detail: b.detail });
-    }
-  }
-  for (const kw of LUA_KEYWORDS) {
-    if (!seen.has(kw) && kw.toLowerCase().startsWith(low)) {
-      seen.add(kw);
-      items.push({ label: kw, insert: kw, kind: "keyword" });
-    }
-  }
-
-  if (items.length === 0 || (items.length === 1 && items[0].label === prefix)) return null;
-  return { from: offset - prefix.length, to: offset, items };
+  const seen = new Set<string>();
+  const offer = (item: LuaCompletionItem) => {
+    if (seen.has(item.label) || !item.label.toLowerCase().startsWith(low)) return;
+    seen.add(item.label);
+    items.push(item);
+  };
+  for (const name of extractLocalNames(tokens, offset)) offer({ label: name, insert: name, kind: "local" });
+  for (const b of LUA_BUILTINS) offer({ label: b.label, insert: b.label, kind: "builtin", detail: b.detail });
+  for (const kw of LUA_KEYWORDS) offer({ label: kw, insert: kw, kind: "keyword" });
+  return completionResult(items, prefix, offset);
 }
 
 function buildHighlightDecorations(state: EditorState): DecorationSet {
@@ -542,214 +464,6 @@ export function luaHighlightPlugin(): Plugin {
       decorations(state) {
         return this.getState(state);
       },
-    },
-  });
-}
-
-/// ProseMirror plugin rendering a caret-anchored Lua autocomplete popup with
-/// non-intrusive keyboard navigation (Tab accepts, Arrow+Enter accepts while a
-/// passive popup lets Enter insert a newline, Esc dismisses the popup without
-/// closing the card modal).
-export function luaCompletionPlugin(): Plugin {
-  let onKey: ((e: KeyboardEvent) => boolean) | null = null;
-
-  return new Plugin({
-    props: {
-      handleKeyDown(_view, e) {
-        return onKey ? onKey(e) : false;
-      },
-    },
-    view(editorView: EditorView) {
-      const popup = document.createElement("div");
-      popup.className = "lua-autocomplete";
-      popup.setAttribute("popover", "manual");
-      popup.setAttribute("role", "listbox");
-      popup.setAttribute("aria-label", "Lua completions");
-
-      let items: LuaCompletionItem[] = [];
-      let absFrom = 0;
-      let absTo = 0;
-      let idx = 0;
-      let visible = false;
-      let navigated = false;
-      let dismissedKey: string | null = null;
-
-      const hide = () => {
-        if (!visible) return;
-        visible = false;
-        navigated = false;
-        hidePopoverSafe(popup);
-        popup.remove();
-        items = [];
-      };
-
-      const accept = (item: LuaCompletionItem | undefined) => {
-        if (!item) return;
-        const tr = editorView.state.tr.insertText(item.insert, absFrom, absTo);
-        hide();
-        editorView.dispatch(tr.scrollIntoView());
-        editorView.focus();
-      };
-
-      const highlight = () => {
-        const els = popup.querySelectorAll<HTMLButtonElement>(".lua-autocomplete-item");
-        els.forEach((el, i) => {
-          const active = i === idx;
-          el.classList.toggle("lua-autocomplete-item--hi", active);
-          el.setAttribute("aria-selected", String(active));
-        });
-        els[idx]?.scrollIntoView({ block: "nearest" });
-      };
-
-      const position = () => {
-        positionFloating(
-          popup,
-          () => editorView.coordsAtPos(editorView.state.selection.head),
-          { gap: 4 },
-        );
-      };
-
-      onKey = (e: KeyboardEvent) => {
-        if (!visible || !editorView.dom.isConnected || !editorView.hasFocus()) {
-          hide();
-          return false;
-        }
-        if (e.ctrlKey || e.metaKey || e.altKey) {
-          if (e.key.toLowerCase() === "k" || e.key === "Enter") hide();
-          return false;
-        }
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          idx = (idx + 1) % items.length;
-          navigated = true;
-          highlight();
-          return true;
-        }
-        if (e.key === "ArrowUp") {
-          e.preventDefault();
-          idx = (idx - 1 + items.length) % items.length;
-          navigated = true;
-          highlight();
-          return true;
-        }
-        if (!e.shiftKey && e.key === "Tab") {
-          e.preventDefault();
-          accept(items[idx]);
-          return true;
-        }
-        if (!e.shiftKey && e.key === "Enter") {
-          if (navigated) {
-            e.preventDefault();
-            accept(items[idx]);
-            return true;
-          }
-          hide();
-          return false;
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          dismissedKey = `${absFrom}:${editorView.state.doc.textBetween(absFrom, absTo)}`;
-          hide();
-          return true;
-        }
-        return false;
-      };
-
-      const onPointerDown = (e: PointerEvent) => {
-        if ((e.target as Element | null)?.closest(".lua-autocomplete")) return;
-        hide();
-      };
-      const onFocusOut = () => hide();
-      const releaseOverlay = onOverlayOpen(() => hide());
-      document.addEventListener("pointerdown", onPointerDown, true);
-      editorView.dom.addEventListener("focusout", onFocusOut);
-
-      const render = (nextItems: LuaCompletionItem[]) => {
-        items = nextItems;
-        idx = 0;
-        navigated = false;
-        popup.textContent = "";
-        for (const item of items) {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "lua-autocomplete-item";
-          btn.setAttribute("role", "option");
-          btn.addEventListener("mousedown", (e) => e.preventDefault());
-          btn.addEventListener("click", () => accept(item));
-
-          const kind = document.createElement("span");
-          kind.className = `lua-ac-kind lua-ac-kind--${item.kind}`;
-          kind.textContent = item.kind === "keyword" ? "kw" : item.kind === "builtin" ? "fn" : "var";
-
-          const label = document.createElement("span");
-          label.className = "lua-ac-label";
-          label.textContent = item.label;
-
-          btn.append(kind, label);
-          if (item.detail) {
-            const detail = document.createElement("span");
-            detail.className = "lua-ac-detail";
-            detail.textContent = item.detail;
-            btn.append(detail);
-          }
-          popup.appendChild(btn);
-        }
-
-        if (!visible) {
-          (editorView.dom.parentElement ?? document.body).appendChild(popup);
-          showPopoverSafe(popup);
-          visible = true;
-        }
-        highlight();
-        position();
-      };
-
-      return {
-        update(view, prevState) {
-          const { state } = view;
-          const docChanged = !state.doc.eq(prevState.doc);
-          const sel = state.selection;
-          if (
-            !view.hasFocus() ||
-            !(sel instanceof TextSelection) ||
-            !sel.empty ||
-            sel.$from.parent.type !== schema.nodes.lua_block
-          ) {
-            dismissedKey = null;
-            hide();
-            return;
-          }
-
-          if (!docChanged) {
-            hide();
-            return;
-          }
-
-          const blockStart = sel.$from.start();
-          const offset = sel.from - blockStart;
-          const result = luaCompletionsAt(sel.$from.parent.textContent, offset);
-          if (!result) {
-            dismissedKey = null;
-            hide();
-            return;
-          }
-
-          absFrom = blockStart + result.from;
-          absTo = blockStart + result.to;
-          const key = `${absFrom}:${state.doc.textBetween(absFrom, absTo)}`;
-          if (dismissedKey === key) return;
-          dismissedKey = null;
-          render(result.items);
-        },
-        destroy() {
-          hide();
-          onKey = null;
-          releaseOverlay();
-          document.removeEventListener("pointerdown", onPointerDown, true);
-          editorView.dom.removeEventListener("focusout", onFocusOut);
-        },
-      };
     },
   });
 }

@@ -122,23 +122,29 @@ pub(crate) fn is_dir_live(entry: &fs::DirEntry) -> Result<bool, AppError> {
 
 pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, AppError> {
     let data = fs::read_to_string(path)?;
-    serde_json::from_str(&data)
-        .map_err(|e| AppError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))
+    serde_json::from_str(&data).map_err(AppError::invalid_data)
+}
+
+/// Unique hidden sibling of `path` to write into before renaming over it.
+pub(crate) fn tmp_sibling(path: &Path) -> PathBuf {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    path.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()))
 }
 
 /// Writes via a temp file and rename: readers and concurrent writers never
 /// see a torn file (two interleaved `fs::write`s left trailing garbage).
-pub(crate) fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), AppError> {
-    let data = serde_json::to_string_pretty(value)
-        .map_err(|e| AppError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
-    track("wrote", path);
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = path.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
-    fs::write(&tmp, data)?;
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = tmp_sibling(path);
+    fs::write(&tmp, bytes)?;
     fs::rename(&tmp, path).inspect_err(|_| {
         let _ = fs::remove_file(&tmp);
-    })?;
-    Ok(())
+    })
+}
+
+pub(crate) fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), AppError> {
+    let data = serde_json::to_string_pretty(value).map_err(AppError::invalid_data)?;
+    track("wrote", path);
+    Ok(write_atomic(path, data.as_bytes())?)
 }
 
 static CARD_WRITES: Mutex<()> = Mutex::new(());
@@ -195,6 +201,16 @@ pub(crate) fn now_timestamp() -> String {
     )
 }
 
+/// Archives (stamping the time unless already archived) or restores.
+pub(crate) fn set_archived(archived: &mut bool, archived_at: &mut Option<String>, value: bool) {
+    if !value {
+        *archived_at = None;
+    } else if !*archived {
+        *archived_at = Some(now_timestamp());
+    }
+    *archived = value;
+}
+
 pub(crate) fn is_leap(y: i64) -> bool {
     (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 }
@@ -218,34 +234,28 @@ pub fn get_per_board_mtimes(
             continue;
         }
         let board_id = entry.file_name().to_string_lossy().to_string();
-        let mut latest = 0u64;
-        // include the board dir's own mtime
-        if let Ok(meta) = entry.metadata() {
-            if let Ok(modified) = meta.modified() {
-                latest = modified
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64;
-            }
-        }
+        // The board dir's own mtime counts too.
+        let mut latest = mtime_millis(&entry).unwrap_or(0);
         walk_mtime(&entry.path(), &mut latest)?;
         out.insert(board_id, latest);
     }
     Ok(out)
 }
 
+fn mtime_millis(entry: &fs::DirEntry) -> Option<u64> {
+    let modified = entry.metadata().and_then(|m| m.modified()).ok()?;
+    Some(
+        modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64,
+    )
+}
+
 fn walk_mtime(dir: &Path, latest: &mut u64) -> Result<(), AppError> {
     for entry in read_dir_live(dir)? {
-        if let Ok(meta) = entry.metadata() {
-            if let Ok(modified) = meta.modified() {
-                let millis = modified
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64;
-                if millis > *latest {
-                    *latest = millis;
-                }
-            }
+        if let Some(millis) = mtime_millis(&entry) {
+            *latest = (*latest).max(millis);
         }
         if is_dir_live(&entry)? {
             walk_mtime(&entry.path(), latest)?;
@@ -300,6 +310,37 @@ mod tests {
         assert_eq!(&ts[10..11], " ");
         assert_eq!(&ts[13..14], ":");
         assert_eq!(&ts[16..17], ":");
+    }
+
+    #[test]
+    fn set_archived_stamps_once_and_clears_on_restore() {
+        let (mut archived, mut at) = (false, None);
+        set_archived(&mut archived, &mut at, true);
+        assert!(archived && at.is_some());
+        at = Some("2000-01-01 00:00:00".into());
+        set_archived(&mut archived, &mut at, true);
+        assert_eq!(
+            at.as_deref(),
+            Some("2000-01-01 00:00:00"),
+            "re-archiving keeps the stamp"
+        );
+        set_archived(&mut archived, &mut at, false);
+        assert!(!archived && at.is_none());
+    }
+
+    #[test]
+    fn write_atomic_replaces_without_leaving_temp_files() {
+        let d = tmp();
+        let path = d.path().join("f.json");
+        write_atomic(&path, b"one").unwrap();
+        write_atomic(&path, b"two").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"two");
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+        assert!(tmp_sibling(&path)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(".f.json."));
     }
 
     #[test]

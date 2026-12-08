@@ -107,7 +107,6 @@ struct CompiledAttr {
     attr_type: AttrType,
 }
 
-#[derive(Clone)]
 enum Expr {
     Empty,
     Name(Vec<String>),
@@ -133,7 +132,6 @@ struct CompiledNode {
 }
 
 struct CompiledMark {
-    groups: Vec<String>,
     excluded: HashSet<String>,
     attrs: HashMap<String, CompiledAttr>,
 }
@@ -157,6 +155,8 @@ impl CompiledSchema {
         );
         assert!(raw.nodes.contains_key("text"), "schema missing text node");
 
+        // Content expressions refer to nodes by name or group, so every node
+        // is declared before any content is resolved; likewise for marks.
         let mut nodes: HashMap<String, CompiledNode> = raw
             .nodes
             .iter()
@@ -165,83 +165,50 @@ impl CompiledSchema {
                     !raw.marks.contains_key(name),
                     "{name} cannot be both a node and a mark"
                 );
-                let is_text = name == "text";
-                let is_inline = spec.inline || is_text;
-                let groups = spec
-                    .group
-                    .as_deref()
-                    .map(|g| g.split_whitespace().map(str::to_string).collect())
-                    .unwrap_or_default();
-                let attrs = compile_attrs(&spec.attrs);
-                assert!(
-                    !is_text || (!spec.code && attrs.is_empty()),
-                    "text node cannot be a code block or have attributes"
-                );
-                (
-                    name.clone(),
-                    CompiledNode {
-                        is_text,
-                        is_inline,
-                        groups,
-                        content: Expr::Empty,
-                        allowed_marks: HashSet::new(),
-                        attrs,
-                    },
-                )
+                (name.clone(), declare_node(name, spec))
             })
             .collect();
-
-        let marks: HashMap<String, CompiledMark> = raw
+        let mark_groups: HashMap<String, Vec<String>> = raw
             .marks
             .iter()
-            .map(|(name, spec)| {
-                let groups = spec
-                    .group
-                    .as_deref()
-                    .map(|g| g.split_whitespace().map(str::to_string).collect())
-                    .unwrap_or_default();
-                (
-                    name.clone(),
-                    CompiledMark {
-                        groups,
-                        excluded: HashSet::new(),
-                        attrs: compile_attrs(&spec.attrs),
-                    },
-                )
-            })
+            .map(|(name, spec)| (name.clone(), split_groups(spec.group.as_deref())))
             .collect();
-
-        let all_mark_names: HashSet<String> = marks.keys().cloned().collect();
+        let all_marks: HashSet<String> = mark_groups.keys().cloned().collect();
 
         for (name, spec) in &raw.nodes {
-            let expr_str = spec.content.as_deref().unwrap_or("");
-            let (content, inline_content) = parse_content_expr(expr_str, &nodes);
+            let (content, inline_content) =
+                parse_content_expr(spec.content.as_deref().unwrap_or(""), &nodes);
+            // Unspecified: inline content takes any mark, block content none.
             let allowed_marks = match spec.marks.as_deref() {
-                Some("_") => all_mark_names.clone(),
+                Some("_") => all_marks.clone(),
                 Some("") => HashSet::new(),
-                Some(list) => gather_marks(list, &marks),
-                None if inline_content => all_mark_names.clone(),
+                Some(list) => gather_marks_from_groups(list, &mark_groups),
+                None if inline_content => all_marks.clone(),
                 None => HashSet::new(),
             };
-            let node = nodes.get_mut(name).unwrap();
+            let node = nodes.get_mut(name).expect("declared above");
             node.content = content;
             node.allowed_marks = allowed_marks;
         }
 
-        let mut compiled_marks = marks;
-        let mark_lookup: HashMap<String, Vec<String>> = compiled_marks
+        let marks = raw
+            .marks
             .iter()
-            .map(|(k, v)| (k.clone(), v.groups.clone()))
+            .map(|(name, spec)| {
+                // Unspecified: a mark excludes only itself.
+                let excluded = match spec.excludes.as_deref() {
+                    None => HashSet::from([name.clone()]),
+                    Some("") => HashSet::new(),
+                    Some("_") => all_marks.clone(),
+                    Some(list) => gather_marks_from_groups(list, &mark_groups),
+                };
+                let compiled = CompiledMark {
+                    excluded,
+                    attrs: compile_attrs(&spec.attrs),
+                };
+                (name.clone(), compiled)
+            })
             .collect();
-        for (name, spec) in &raw.marks {
-            let excluded = match spec.excludes.as_deref() {
-                None => HashSet::from([name.clone()]),
-                Some("") => HashSet::new(),
-                Some("_") => all_mark_names.clone(),
-                Some(list) => gather_marks_from_groups(list, &mark_lookup),
-            };
-            compiled_marks.get_mut(name).unwrap().excluded = excluded;
-        }
 
         Self {
             top_node: raw.top_node,
@@ -250,7 +217,7 @@ impl CompiledSchema {
             allowed_highlight_colors: raw.allowed_highlight_colors.into_iter().collect(),
             allowed_alert_kinds: raw.allowed_alert_kinds.into_iter().collect(),
             nodes,
-            marks: compiled_marks,
+            marks,
         }
     }
 
@@ -355,10 +322,8 @@ impl CompiledSchema {
             let Some(obj) = m.as_object() else {
                 return Err("mark must be an object".into());
             };
-            for k in obj.keys() {
-                if k != "type" && k != "attrs" {
-                    return Err(format!("unsupported key '{k}' on mark"));
-                }
+            if let Some(k) = unknown_key(obj, &["type", "attrs"]) {
+                return Err(format!("unsupported key '{k}' on mark"));
             }
             let Some(mark_type) = obj.get("type").and_then(Value::as_str) else {
                 return Err("mark missing string 'type'".into());
@@ -403,22 +368,18 @@ impl CompiledSchema {
         self.validate_marks(obj.get("marks"), parent_allowed_marks, type_name)?;
 
         if spec.is_text {
-            for k in obj.keys() {
-                if k != "type" && k != "text" && k != "marks" {
-                    return Err(format!("unsupported key '{k}' on text node"));
-                }
+            if let Some(k) = unknown_key(obj, &["type", "text", "marks"]) {
+                return Err(format!("unsupported key '{k}' on text node"));
             }
-            match obj.get("text").and_then(Value::as_str) {
-                Some(s) if !s.is_empty() => return Ok(type_name),
-                Some(_) => return Err("empty text nodes are not allowed".into()),
-                None => return Err("text node missing string 'text'".into()),
-            }
+            return match obj.get("text").and_then(Value::as_str) {
+                Some(s) if !s.is_empty() => Ok(type_name),
+                Some(_) => Err("empty text nodes are not allowed".into()),
+                None => Err("text node missing string 'text'".into()),
+            };
         }
 
-        for k in obj.keys() {
-            if k != "type" && k != "attrs" && k != "content" && k != "marks" {
-                return Err(format!("unsupported key '{k}' on node '{type_name}'"));
-            }
+        if let Some(k) = unknown_key(obj, &["type", "attrs", "content", "marks"]) {
+            return Err(format!("unsupported key '{k}' on node '{type_name}'"));
         }
 
         self.validate_attrs(&spec.attrs, obj.get("attrs"), "node", type_name)?;
@@ -461,6 +422,13 @@ impl CompiledSchema {
     }
 }
 
+/// The first key of a node/mark object outside `allowed`.
+fn unknown_key<'a>(obj: &'a serde_json::Map<String, Value>, allowed: &[&str]) -> Option<&'a str> {
+    obj.keys()
+        .map(String::as_str)
+        .find(|k| !allowed.contains(k))
+}
+
 fn compile_attrs(raw: &BTreeMap<String, RawAttrSpec>) -> HashMap<String, CompiledAttr> {
     raw.iter()
         .map(|(name, spec)| {
@@ -473,14 +441,31 @@ fn compile_attrs(raw: &BTreeMap<String, RawAttrSpec>) -> HashMap<String, Compile
         .collect()
 }
 
-fn gather_marks(list: &str, marks: &HashMap<String, CompiledMark>) -> HashSet<String> {
-    let lookup: HashMap<String, Vec<String>> = marks
-        .iter()
-        .map(|(k, v)| (k.clone(), v.groups.clone()))
-        .collect();
-    gather_marks_from_groups(list, &lookup)
+fn split_groups(group: Option<&str>) -> Vec<String> {
+    group
+        .map(|g| g.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
 }
 
+/// A node without its content expression and marks, which need every node declared.
+fn declare_node(name: &str, spec: &RawNodeSpec) -> CompiledNode {
+    let is_text = name == "text";
+    let attrs = compile_attrs(&spec.attrs);
+    assert!(
+        !is_text || (!spec.code && attrs.is_empty()),
+        "text node cannot be a code block or have attributes"
+    );
+    CompiledNode {
+        is_text,
+        is_inline: spec.inline || is_text,
+        groups: split_groups(spec.group.as_deref()),
+        content: Expr::Empty,
+        allowed_marks: HashSet::new(),
+        attrs,
+    }
+}
+
+/// Mark names in a space-separated list of mark names, groups, or `_` (all).
 fn gather_marks_from_groups(list: &str, marks: &HashMap<String, Vec<String>>) -> HashSet<String> {
     let mut out = HashSet::new();
     for tok in list.split_whitespace() {
@@ -675,6 +660,8 @@ fn parse_content_expr(expr_str: &str, nodes: &HashMap<String, CompiledNode>) -> 
     (expr, parser.inline.unwrap_or(false))
 }
 
+/// Child positions reachable after matching `expr` from any of `positions`
+/// (a set-based NFA walk, so ambiguous expressions need no backtracking).
 fn match_positions(expr: &Expr, positions: &BTreeSet<usize>, children: &[&str]) -> BTreeSet<usize> {
     match expr {
         Expr::Empty => positions.clone(),
@@ -706,21 +693,10 @@ fn match_positions(expr: &Expr, positions: &BTreeSet<usize>, children: &[&str]) 
             out.extend(match_positions(inner, positions, children));
             out
         }
-        Expr::Star(inner) => {
-            let mut reached = positions.clone();
-            let mut frontier = positions.clone();
-            while !frontier.is_empty() {
-                let next: BTreeSet<usize> = match_positions(inner, &frontier, children)
-                    .into_iter()
-                    .filter(|p| reached.insert(*p))
-                    .collect();
-                frontier = next;
-            }
-            reached
-        }
+        Expr::Star(inner) => match_repeated(inner, positions, children),
         Expr::Plus(inner) => {
             let first = match_positions(inner, positions, children);
-            match_positions(&Expr::Star(inner.clone()), &first, children)
+            match_repeated(inner, &first, children)
         }
         Expr::Range {
             expr: inner,
@@ -732,7 +708,7 @@ fn match_positions(expr: &Expr, positions: &BTreeSet<usize>, children: &[&str]) 
                 cur = match_positions(inner, &cur, children);
             }
             match max {
-                None => match_positions(&Expr::Star(inner.clone()), &cur, children),
+                None => match_repeated(inner, &cur, children),
                 Some(m) => {
                     let mut reached = cur.clone();
                     for _ in *min..*m {
@@ -744,6 +720,19 @@ fn match_positions(expr: &Expr, positions: &BTreeSet<usize>, children: &[&str]) 
             }
         }
     }
+}
+
+/// `inner*`: positions reachable by zero or more matches, until nothing new is reached.
+fn match_repeated(inner: &Expr, positions: &BTreeSet<usize>, children: &[&str]) -> BTreeSet<usize> {
+    let mut reached = positions.clone();
+    let mut frontier = positions.clone();
+    while !frontier.is_empty() {
+        frontier = match_positions(inner, &frontier, children)
+            .into_iter()
+            .filter(|p| reached.insert(*p))
+            .collect();
+    }
+    reached
 }
 
 fn matches_content(expr: &Expr, children: &[&str]) -> bool {
@@ -793,6 +782,30 @@ mod tests {
     fn err(doc: Value) {
         let s = doc.to_string();
         assert!(validate_description(&s).is_err(), "expected invalid: {s}");
+    }
+
+    #[test]
+    fn content_expressions_match_repetition_ranges_and_choices() {
+        let nodes = &compiled_schema().nodes;
+        let matches = |expr: &str, children: &[&str]| {
+            matches_content(&parse_content_expr(expr, nodes).0, children)
+        };
+        assert!(matches("paragraph*", &[]));
+        assert!(matches("paragraph+", &["paragraph", "paragraph"]));
+        assert!(!matches("paragraph+", &[]));
+        assert!(matches("paragraph{2}", &["paragraph"; 2]));
+        assert!(!matches("paragraph{2}", &["paragraph"]));
+        assert!(matches(
+            "paragraph{1,2} heading?",
+            &["paragraph", "paragraph", "heading"]
+        ));
+        assert!(!matches("paragraph{1,2}", &["paragraph"; 3]));
+        assert!(matches("paragraph{2,}", &["paragraph"; 4]));
+        assert!(matches(
+            "(paragraph | heading)*",
+            &["heading", "paragraph", "heading"]
+        ));
+        assert!(!matches("paragraph heading", &["heading", "paragraph"]));
     }
 
     #[test]

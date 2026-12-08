@@ -22,7 +22,7 @@ Previously every failed request threw an untyped `Error`:
   - `Home` checks `!boards.error` before `boardList()` and shows **"Cannot reach the server"** with **Retry** when initial loading fails, never **"No boards yet"**.
   - `ArchivePanel`, `SettingsDialog`, and `HistoryDialog` render explicit error states with **Retry** rather than empty lists or an endless `"Loading…"` placeholder.
 - **Keep loaded views alive across transient outages:**
-  - `board`, `allBoards` (`Board.tsx`), and `boards` (`Home.tsx`) wrap their `createResource` fetchers so that once data for that resource/board id has loaded, a failed `refetch()` with `isNetworkError(err)` returns the previous `value` instead of setting `.error` and tearing down the workspace. A `404` (e.g. a board deleted elsewhere) clears the cached-id guard and transitions to **"Board not found"**.
+  - `board` (`Board.tsx`), `allBoards` (`board/boardCycling.ts`), and `boards` (`Home.tsx`) wrap their `createResource` fetchers (`keepOnNetworkError`, `networkTolerant.ts`) so that once data for that resource/board id has loaded, a failed `refetch()` with `isNetworkError(err)` returns the previous `value` instead of setting `.error` and tearing down the workspace. A `404` (e.g. a board deleted elsewhere) clears the cached-id guard and transitions to **"Board not found"**.
   - `NetworkBanner` sits at the top of `Home` and `Board` (`suppressWhen={!!board.error}` / `!!boards.error` so initial-load error screens don't duplicate it), offering **Retry** and **Dismiss** (reappearing on new errors or a fresh disconnect).
 - **Never lose user input on a failed write:**
   - `AddForm` clears/closes optimistically for snappy focus, but catches rejections from `onAdd`, restores the typed text, and reopens the form. `Home` board creation and `LabelDrawer`/`CardLabelSection` label creation similarly keep inputs open on failure.
@@ -32,7 +32,7 @@ Previously every failed request threw an untyped `Error`:
   - `changePoller` tracks `hadError`; the first successful poll after an outage triggers `onChange` even if `mtime` did not change, and listens to the browser `online` event to check immediately.
   - Page-level recovery from initial-load errors is driven by `changePoller` and explicit **Retry** buttons (never via `onReconnect`, which would create a feedback loop when sibling requests like `/api/warnings` succeed while a board/list request fails); `onReconnect` is reserved for non-looping side effects such as re-syncing `CardDetail`'s crash draft.
 - **Guard all `createResource` reads:** every effect and memo reading `board()`, `allBoards()`, `boards()`, `settings()`, or `history()` must check `.error` first (ADR-0010).
-- **Covered by:** `api.test.ts`, `changePoller.test.ts`, and `e2e/board.spec.ts`.
+- **Covered by:** `api.test.ts`, `networkTolerant.test.ts`, `changePoller.test.ts`, and `e2e/board.spec.ts`.
 
 ## Considered and rejected
 

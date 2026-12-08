@@ -10,6 +10,7 @@ import type { ResolvedPos } from "prosemirror-model";
 import { liftListItem, sinkListItem } from "prosemirror-schema-list";
 import { type Command, EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
+import { ancestorAt, enclosingNode, insertWithCaret, named } from "./pmHelpers";
 
 /// `GapCursor.valid` exists at runtime on `prosemirror-gapcursor` but is
 /// marked `@internal` in its `.d.ts`.
@@ -45,9 +46,7 @@ function insertParagraph(where: "before" | "after"): Command {
     const { $from } = state.selection;
     const pos = where === "before" ? $from.before(1) : $from.after(1);
     if (dispatch) {
-      const tr = state.tr.insert(pos, state.schema.nodes.paragraph.create());
-      tr.setSelection(TextSelection.create(tr.doc, pos + 1));
-      dispatch(tr.scrollIntoView());
+      dispatch(insertWithCaret(state.tr, pos, state.schema.nodes.paragraph.create()).scrollIntoView());
     }
     return true;
   };
@@ -70,10 +69,7 @@ export const exitCodeOnTripleEnter: Command = (state, dispatch) => {
   if (!above.canReplaceWith(after, after, paragraph)) return false;
   if (dispatch) {
     const tr = state.tr.delete($head.pos - 2, $head.pos);
-    const insertAt = tr.mapping.map($head.after());
-    tr.insert(insertAt, paragraph.create());
-    tr.setSelection(TextSelection.create(tr.doc, insertAt + 1));
-    dispatch(tr.scrollIntoView());
+    dispatch(insertWithCaret(tr, tr.mapping.map($head.after()), paragraph.create()).scrollIntoView());
   }
   return true;
 };
@@ -88,6 +84,40 @@ export const clearEmptyCodeBlock: Command = (state, dispatch) => {
 
 const CODE_INDENT = "  ";
 
+/// Offsets (into the code block's text) of the lines the selection touches; a
+/// selection ending right after a newline doesn't touch the next line.
+function touchedLineStarts(text: string, fromOff: number, toOff: number): number[] {
+  const first = fromOff === 0 ? 0 : text.lastIndexOf("\n", fromOff - 1) + 1;
+  const end = toOff > fromOff && text[toOff - 1] === "\n" ? toOff - 1 : toOff;
+  const starts = [first];
+  for (let i = first; i < end; i++) {
+    if (text[i] === "\n") starts.push(i + 1);
+  }
+  return starts;
+}
+
+/// Characters an unindent removes at `start`: a tab, one indent unit, or a space.
+function unindentWidth(text: string, start: number): number {
+  if (text[start] === "\t") return 1;
+  if (text.startsWith(CODE_INDENT, start)) return CODE_INDENT.length;
+  return text[start] === " " ? 1 : 0;
+}
+
+interface LineEdit {
+  start: number;
+  /// Characters to delete; 0 inserts an indent unit.
+  remove: number;
+}
+
+function indentEdits(text: string, starts: number[], dir: 1 | -1): LineEdit[] {
+  if (dir < 0) {
+    return starts.map((start) => ({ start, remove: unindentWidth(text, start) })).filter((e) => e.remove > 0);
+  }
+  // Indenting several lines leaves blank ones alone.
+  const blank = (start: number) => start === text.length || text[start] === "\n";
+  return starts.filter((start) => starts.length === 1 || !blank(start)).map((start) => ({ start, remove: 0 }));
+}
+
 /// Indents (`dir = 1`) or unindents (`dir = -1`) every line touched by the
 /// selection inside a code block. When `onlyIfChanged` is false (default, used
 /// by `Tab`/`Shift+Tab`), always returns `true` inside a code block so a no-op
@@ -101,50 +131,20 @@ export function indentCodeBlock(dir: 1 | -1, onlyIfChanged = false): Command {
 
     const blockStart = $from.start();
     const text = $from.parent.textContent;
-    const fromOff = sel.from - blockStart;
-    const toOff = sel.to - blockStart;
-    const firstLineStart = fromOff === 0 ? 0 : text.lastIndexOf("\n", fromOff - 1) + 1;
-    const endLimit = toOff > fromOff && text[toOff - 1] === "\n" ? toOff - 1 : toOff;
-    const lineStarts = [firstLineStart];
-    for (let i = firstLineStart; i < endLimit; i++) {
-      if (text[i] === "\n") lineStarts.push(i + 1);
-    }
+    const starts = touchedLineStarts(text, sel.from - blockStart, sel.to - blockStart);
+    const edits = indentEdits(text, starts, dir);
+    if (onlyIfChanged && !edits.length) return false;
 
-    let wouldChange = false;
-    for (const start of lineStarts) {
-      if (dir > 0) {
-        if (lineStarts.length > 1 && (start === text.length || text[start] === "\n")) continue;
-        wouldChange = true;
-        break;
-      } else if (text[start] === "\t" || text[start] === " ") {
-        wouldChange = true;
-        break;
-      }
-    }
-    if (onlyIfChanged && !wouldChange) return false;
-
-    if (dispatch && wouldChange) {
+    if (dispatch && edits.length) {
       const tr = state.tr;
-      for (let i = lineStarts.length - 1; i >= 0; i--) {
-        const start = lineStarts[i];
+      for (const { start, remove } of [...edits].reverse()) {
         const pos = blockStart + start;
-        if (dir > 0) {
-          if (lineStarts.length > 1 && (start === text.length || text[start] === "\n")) continue;
-          tr.insertText(CODE_INDENT, pos);
-        } else {
-          const remove =
-            text[start] === "\t"
-              ? 1
-              : text.startsWith(CODE_INDENT, start)
-                ? CODE_INDENT.length
-                : text[start] === " "
-                  ? 1
-                  : 0;
-          if (remove > 0) tr.delete(pos, pos + remove);
-        }
+        if (remove) tr.delete(pos, pos + remove);
+        else tr.insertText(CODE_INDENT, pos);
       }
-
-      const startPos = blockStart + firstLineStart;
+      // A selection edge at the first line's start stays before its new
+      // indent, so the selection keeps covering whole lines.
+      const startPos = blockStart + starts[0];
       const anchorAssoc = !sel.empty && sel.anchor === startPos && sel.anchor < sel.head ? -1 : 1;
       const headAssoc = !sel.empty && sel.head === startPos && sel.head < sel.anchor ? -1 : 1;
       tr.setSelection(
@@ -160,30 +160,17 @@ export function indentCodeBlock(dir: 1 | -1, onlyIfChanged = false): Command {
   };
 }
 
-function inNodeType(state: EditorState, name: string): boolean {
-  const { $from } = state.selection;
-  for (let d = $from.depth; d > 0; d--) {
-    if ($from.node(d).type.name === name) return true;
-  }
-  return false;
-}
+export const inListItem = (state: EditorState): boolean => !!ancestorAt(state, named("list_item"));
 
+/// Depth of the innermost blockquote or alert holding the whole selection, or 0.
 function enclosingContainerDepth(state: EditorState): number {
-  const { $from, $to } = state.selection;
-  const maxDepth = Math.min($from.depth, $to.depth);
-  for (let d = maxDepth; d > 0; d--) {
-    const name = $from.node(d).type.name;
-    if ((name === "blockquote" || name === "alert") && $from.before(d) === $to.before(d)) {
-      return d;
-    }
-  }
-  return 0;
+  return enclosingNode(state, named("blockquote", "alert"))?.depth ?? 0;
 }
 
 /// Indents the current list item or code-block lines.
 export const indentSelection: Command = (state, dispatch) => {
   if (indentCodeBlock(1, true)(state, dispatch)) return true;
-  if (inNodeType(state, "list_item")) {
+  if (inListItem(state)) {
     return sinkListItem(state.schema.nodes.list_item)(state, dispatch);
   }
   return false;
@@ -193,7 +180,7 @@ export const indentSelection: Command = (state, dispatch) => {
 /// lifting out of a top-level list), or lifts blocks out of a blockquote/alert.
 export const outdentSelection: Command = (state, dispatch) => {
   if (indentCodeBlock(-1, true)(state, dispatch)) return true;
-  if (inNodeType(state, "list_item")) {
+  if (inListItem(state)) {
     return liftListItem(state.schema.nodes.list_item)(state, dispatch);
   }
   if (enclosingContainerDepth(state) > 0) {
@@ -203,28 +190,28 @@ export const outdentSelection: Command = (state, dispatch) => {
 };
 
 const liftContainerOnShiftTab: Command = (state, dispatch) => {
-  if (inNodeType(state, "list_item") || enclosingContainerDepth(state) === 0) return false;
+  if (inListItem(state) || enclosingContainerDepth(state) === 0) return false;
   lift(state, dispatch);
   return true;
 };
+
+/// Whether `$pos` sits in the first block at every level below `depth`.
+function firstBlockBelow($pos: ResolvedPos, depth: number): boolean {
+  for (let d = $pos.depth; d > depth; d--) {
+    if ($pos.index(d - 1) !== 0) return false;
+  }
+  return true;
+}
 
 /// Backspace at the start of an empty paragraph (or the very first block)
 /// inside a blockquote or alert lifts it out to a normal block.
 export const liftEmptyQuoteOrAlert: Command = (state, dispatch) => {
   if (!(state.selection instanceof TextSelection) || !state.selection.empty) return false;
   const { $from } = state.selection;
-  if ($from.parentOffset !== 0 || inNodeType(state, "list_item")) return false;
+  if ($from.parentOffset !== 0 || inListItem(state)) return false;
   const depth = enclosingContainerDepth(state);
   if (depth === 0) return false;
-  const isEmpty = $from.parent.content.size === 0;
-  let atContainerStart = true;
-  for (let d = $from.depth; d > depth; d--) {
-    if ($from.index(d - 1) !== 0) {
-      atContainerStart = false;
-      break;
-    }
-  }
-  if (!isEmpty && !atContainerStart) return false;
+  if ($from.parent.content.size !== 0 && !firstBlockBelow($from, depth)) return false;
   return lift(state, dispatch);
 };
 

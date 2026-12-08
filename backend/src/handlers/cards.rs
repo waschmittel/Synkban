@@ -3,10 +3,12 @@ use std::path::PathBuf;
 
 use crate::errors::AppError;
 use crate::models::*;
-use crate::store::{self, is_valid_iso_date};
+use crate::store::{self, paths::check_due_date};
 
 const MAX_ATTACHMENT_SIZE: usize = 50 * 1024 * 1024; // 50 MB
 
+/// RFC 6266 download header: an ASCII fallback name for old clients plus the
+/// exact UTF-8 name (RFC 5987).
 fn content_disposition(filename: &str) -> String {
     let ascii: String = filename
         .chars()
@@ -32,19 +34,55 @@ fn content_disposition(filename: &str) -> String {
     format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
+/// The card title reduced to letters, digits, spaces, `-` and `_` ("card" if
+/// nothing remains), so the PDF name is safe on every OS.
+fn pdf_file_stem(title: &str) -> String {
+    let stem: String = title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    match stem.trim() {
+        "" => "card".to_string(),
+        trimmed => trimmed.to_string(),
+    }
+}
+
+/// Audit-log summary of the fields an update touches.
+fn changed_fields(body: &UpdateCard) -> String {
+    let changes: Vec<&str> = [
+        (body.title.is_some(), "title"),
+        (body.description.is_some(), "description"),
+        (body.position.is_some(), "position"),
+        (body.list_id.is_some(), "list_id"),
+        (body.label_ids.is_some(), "labels"),
+        (body.archived == Some(true), "archived"),
+        (body.archived == Some(false), "restored"),
+        (body.due_date.is_some(), "due_date"),
+        (body.checklist.is_some(), "checklist"),
+    ]
+    .into_iter()
+    .filter_map(|(changed, name)| changed.then_some(name))
+    .collect();
+    if changes.is_empty() {
+        "no-op".to_string()
+    } else {
+        changes.join(", ")
+    }
+}
+
 pub async fn create_card(
     data_dir: web::Data<PathBuf>,
     path: web::Path<String>,
     body: web::Json<CreateCard>,
 ) -> Result<HttpResponse, AppError> {
-    if body
-        .due_date
-        .as_deref()
-        .is_some_and(|d| !is_valid_iso_date(d))
-    {
-        return Err(AppError::BadRequest(
-            "due_date must be in YYYY-MM-DD format".to_string(),
-        ));
+    if let Some(d) = body.due_date.as_deref() {
+        check_due_date(d)?;
     }
     let list_id = path.into_inner();
     let card = store::audit_op(
@@ -73,49 +111,12 @@ pub async fn update_card(
     path: web::Path<String>,
     body: web::Json<UpdateCard>,
 ) -> Result<HttpResponse, AppError> {
-    if let Some(Some(ref dd)) = body.due_date {
-        if !is_valid_iso_date(dd) {
-            return Err(AppError::BadRequest(
-                "due_date must be in YYYY-MM-DD format".to_string(),
-            ));
-        }
+    if let Some(Some(d)) = &body.due_date {
+        check_due_date(d)?;
     }
     let card_id = path.into_inner();
     let due_date = body.due_date.as_ref().map(|dd| dd.as_deref());
-
-    let mut changes = Vec::new();
-    if body.title.is_some() {
-        changes.push("title");
-    }
-    if body.description.is_some() {
-        changes.push("description");
-    }
-    if body.position.is_some() {
-        changes.push("position");
-    }
-    if body.list_id.is_some() {
-        changes.push("list_id");
-    }
-    if body.label_ids.is_some() {
-        changes.push("labels");
-    }
-    if body.archived == Some(true) {
-        changes.push("archived");
-    }
-    if body.archived == Some(false) {
-        changes.push("restored");
-    }
-    if body.due_date.is_some() {
-        changes.push("due_date");
-    }
-    if body.checklist.is_some() {
-        changes.push("checklist");
-    }
-    let fields = if changes.is_empty() {
-        "no-op".to_string()
-    } else {
-        changes.join(", ")
-    };
+    let fields = changed_fields(&body);
 
     let checklist = body.checklist.clone();
     let card = store::audit_op(
@@ -155,36 +156,7 @@ pub async fn export_card_pdf(
 ) -> Result<HttpResponse, AppError> {
     let export = store::export_card(&data_dir, &path.into_inner())?;
     let pdf = crate::pdf::render_card(&export)?;
-    let stem: String = export
-        .card
-        .title
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let stem = stem.trim();
-    let stem = if stem.is_empty() { "card" } else { stem };
-    let ascii: String = stem
-        .chars()
-        .map(|c| if c.is_ascii() { c } else { '_' })
-        .collect();
-    let encoded: String = stem
-        .bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect();
-    let disposition =
-        format!("attachment; filename=\"{ascii}.pdf\"; filename*=UTF-8''{encoded}.pdf");
+    let disposition = content_disposition(&format!("{}.pdf", pdf_file_stem(&export.card.title)));
     Ok(HttpResponse::Ok()
         .content_type("application/pdf")
         .append_header(("Content-Disposition", disposition))
@@ -291,6 +263,38 @@ pub async fn delete_attachment(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::is_valid_iso_date;
+
+    #[test]
+    fn attachment_disposition_has_ascii_fallback_and_utf8_name() {
+        assert_eq!(
+            content_disposition("Bericht \"ä\".txt"),
+            "attachment; filename=\"Bericht ___.txt\"; filename*=UTF-8''Bericht%20%22%C3%A4%22.txt"
+        );
+    }
+
+    #[test]
+    fn pdf_name_keeps_only_safe_title_characters() {
+        assert_eq!(pdf_file_stem("  Q3 Plan: ü/ß  "), "Q3 Plan_ ü_ß");
+        assert_eq!(pdf_file_stem("???"), "___");
+        assert_eq!(pdf_file_stem("   "), "card");
+        assert_eq!(pdf_file_stem("\t"), "_");
+        assert_eq!(
+            content_disposition(&format!("{}.pdf", pdf_file_stem("Q3 Plan: ü/ß"))),
+            "attachment; filename=\"Q3 Plan_ ___.pdf\"; filename*=UTF-8''Q3%20Plan_%20%C3%BC_%C3%9F.pdf"
+        );
+    }
+
+    #[test]
+    fn changed_fields_names_each_touched_field() {
+        let body: UpdateCard = serde_json::from_value(serde_json::json!({
+            "title": "T", "archived": false, "due_date": null
+        }))
+        .unwrap();
+        assert_eq!(changed_fields(&body), "title, restored, due_date");
+        let empty: UpdateCard = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(changed_fields(&empty), "no-op");
+    }
 
     #[test]
     fn valid_iso_dates() {

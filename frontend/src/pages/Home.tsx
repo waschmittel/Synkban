@@ -20,6 +20,10 @@ import { isTypingIn } from "../boardInput";
 import { createConfirm } from "../confirm";
 import { tip } from "../platform";
 import { isLightColor } from "../colorContrast";
+import { gridColumns, gridStep } from "../gridNav";
+import { moveBefore, moveTo } from "../reorder";
+import { createLatestQueue } from "../latestQueue";
+import { keepOnNetworkError } from "../networkTolerant";
 
 const focusedBoardId = () => {
   const active = document.activeElement as HTMLElement | null;
@@ -31,20 +35,13 @@ const focusedBoardId = () => {
 const focusBoard = (id: string) =>
   (document.querySelector(`[data-board-id="${id}"]`) as HTMLElement | null)?.focus();
 
+const boardGridColumns = () => gridColumns(document.querySelector(".board-grid"));
+
+const GAP_HALF = 5; // half of the 10px list gap
+
 export default function Home() {
-  let hasLoadedBoards = false;
   const [boards, { refetch, mutate }] = createResource<Board[]>(
-    async (_, { value }) => {
-      try {
-        const res = await api.listBoards(toIso(new Date()));
-        hasLoadedBoards = true;
-        return res;
-      } catch (err) {
-        if (value !== undefined && hasLoadedBoards && isNetworkError(err)) return value;
-        if (!isNetworkError(err)) hasLoadedBoards = false;
-        throw err;
-      }
-    }
+    keepOnNetworkError(() => api.listBoards(toIso(new Date())))
   );
   const boardList = () => (boards.error ? undefined : boards());
   const [archivedBoards, setArchivedBoards] = createSignal<Board[]>([]);
@@ -64,6 +61,18 @@ export default function Home() {
     refreshArchived();
   };
   const confirm = createConfirm();
+
+  // --- Reorder (keyboard and drag & drop) ---
+
+  // Reorders are applied optimistically via mutate() so rapid Shift+Arrow presses
+  // compute from the latest order, and PUTs are serialized (latest order wins) so
+  // the backend never renumbers concurrently. refetch() only runs once the queue
+  // drains, so it can't clobber a newer optimistic order.
+  const reorderQueue = createLatestQueue<string[]>({
+    send: (ids) => api.reorderBoards(ids),
+    onError: (err) => reportActionError(err, "Could not reorder boards"),
+    onDrain: () => refetch(),
+  });
   const [pendingFocusBoardId, setPendingFocusBoardId] = createSignal<string | null>(null);
 
   // Restore focus to a reordered board after the resource re-renders. The
@@ -93,68 +102,34 @@ export default function Home() {
     focusBoard(id);
     requestAnimationFrame(() => {
       focusBoard(id);
-      if (!reorderInFlight && !queuedReorderIds) setPendingFocusBoardId(null);
+      if (!reorderQueue.busy()) setPendingFocusBoardId(null);
     });
   });
 
-  // Reorders are applied optimistically via mutate() so rapid Shift+Arrow presses
-  // compute from the latest order, and PUTs are serialized (latest order wins) so
-  // the backend never renumbers concurrently. refetch() only runs once the queue
-  // drains, so it can't clobber a newer optimistic order.
-  let queuedReorderIds: string[] | null = null;
-  let reorderInFlight = false;
-
-  const flushReorder = async () => {
-    if (reorderInFlight) return;
-    reorderInFlight = true;
-    try {
-      while (queuedReorderIds) {
-        const ids = queuedReorderIds;
-        queuedReorderIds = null;
-        try {
-          await api.reorderBoards(ids);
-        } catch (err) {
-          reportActionError(err, "Could not reorder boards");
-        }
-      }
-    } finally {
-      reorderInFlight = false;
-      refetch();
-    }
+  /// Shows the new order at once and persists it; focus stays on `boardId`.
+  const applyOrder = (boardId: string, reordered: Board[]) => {
+    setPendingFocusBoardId(boardId);
+    mutate(reordered);
+    reorderQueue.push(reordered.map((b) => b.id));
   };
 
   const reorderBoardByKey = (key: string) => {
     const boardId = focusedBoardId();
     const list = boardList();
-    if (!boardId || !list) return false;
+    if (!boardId || !list) return;
     const idx = list.findIndex((b) => b.id === boardId);
-    if (idx < 0) return false;
-
-    const grid = document.querySelector(".board-grid") as HTMLElement | null;
-    let cols = 1;
-    if (grid) cols = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
-
-    let newIdx = idx;
-    switch (key) {
-      case "ArrowRight": newIdx = Math.min(idx + 1, list.length - 1); break;
-      case "ArrowLeft":  newIdx = Math.max(idx - 1, 0); break;
-      case "ArrowDown":  newIdx = Math.min(idx + cols, list.length - 1); break;
-      case "ArrowUp":    newIdx = Math.max(idx - cols, 0); break;
-      default: return false;
-    }
-    if (newIdx === idx) return true;
-
-    const reordered = [...list];
-    const [moved] = reordered.splice(idx, 1);
-    reordered.splice(newIdx, 0, moved);
-    setPendingFocusBoardId(boardId);
-    mutate(reordered);
-    queuedReorderIds = reordered.map((b) => b.id);
-    flushReorder();
-    return true;
+    if (idx < 0) return;
+    const to = gridStep(idx, key, boardGridColumns(), list.length);
+    if (to === null || to === idx) return;
+    applyOrder(boardId, moveTo(list, idx, to));
   };
 
-  // --- Drag & drop reordering (native HTML5 DnD) ---
+  const reorderBoardByDrop = (boardId: string, beforeId: string | null) => {
+    const list = boardList();
+    const reordered = list && moveBefore(list, boardId, beforeId);
+    if (reordered) applyOrder(boardId, reordered);
+  };
+
   // Module-scoped (not a signal) so dragover/drop on the grid can read it
   // synchronously without reactive churn. The grid only acts on board drags.
   let draggingBoardId: string | null = null;
@@ -163,7 +138,6 @@ export default function Home() {
   const [dropLine, setDropLine] = createSignal<
     { left: number; top: number; width: number } | null
   >(null);
-  const GAP_HALF = 5; // half of the 10px list gap
 
   const clearDropMarkers = () => {
     setDropLine(null);
@@ -212,27 +186,18 @@ export default function Home() {
     const cards = boardCardsInOrder();
     const idx = dropIndexAt(cards, e.clientY);
     clearDropMarkers();
+    // The line goes above the card it lands before, or below the last one.
+    const before = idx < cards.length;
+    const anchor = before ? cards[idx] : cards[cards.length - 1];
+    if (!anchor) return;
+    anchor.classList.add(before ? "board-drop-before" : "board-drop-after");
+    const r = anchor.getBoundingClientRect();
     const gridRect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    if (idx < cards.length) {
-      const target = cards[idx];
-      target.classList.add("board-drop-before");
-      const r = target.getBoundingClientRect();
-      setDropLine({
-        left: r.left - gridRect.left,
-        top: r.top - gridRect.top - GAP_HALF,
-        width: r.width,
-      });
-    } else {
-      const last = cards[cards.length - 1];
-      if (!last) return;
-      last.classList.add("board-drop-after");
-      const r = last.getBoundingClientRect();
-      setDropLine({
-        left: r.left - gridRect.left,
-        top: r.bottom - gridRect.top + GAP_HALF,
-        width: r.width,
-      });
-    }
+    setDropLine({
+      left: r.left - gridRect.left,
+      top: before ? r.top - gridRect.top - GAP_HALF : r.bottom - gridRect.top + GAP_HALF,
+      width: r.width,
+    });
   };
 
   const handleGridDrop = (e: DragEvent) => {
@@ -246,23 +211,7 @@ export default function Home() {
     draggingBoardId = null;
   };
 
-  // Reorder the data array by inserting `boardId` before `beforeId` (or at the
-  // end when null). Shares the optimistic mutate + serialized PUT queue with
-  // the keyboard path so rapid drag/key mixes never race the backend.
-  const reorderBoardByDrop = (boardId: string, beforeId: string | null) => {
-    const list = boardList();
-    if (!list) return;
-    const moved = list.find((b) => b.id === boardId);
-    if (!moved) return;
-    const reordered = list.filter((b) => b.id !== boardId);
-    const at = beforeId ? reordered.findIndex((b) => b.id === beforeId) : -1;
-    reordered.splice(at < 0 ? reordered.length : at, 0, moved);
-    if (reordered.every((b, i) => b.id === list[i].id)) return;
-    setPendingFocusBoardId(boardId);
-    mutate(reordered);
-    queuedReorderIds = reordered.map((b) => b.id);
-    flushReorder();
-  };
+  // --- Archive ---
 
   const openArchive = async () => {
     setArchiveError(null);
@@ -277,6 +226,68 @@ export default function Home() {
     }
   };
 
+  const toggleArchive = () => {
+    if (showArchive()) setShowArchive(false);
+    else openArchive();
+  };
+
+  const handleArchive = async (id: string) => {
+    const title = boardList()?.find((b) => b.id === id)?.title ?? "this board";
+    const ok = await confirm.ask({
+      message: `Archive "${title}"?`,
+      confirmLabel: "Archive",
+    });
+    if (!ok) return;
+    try {
+      await api.archiveBoard(id);
+      refetch();
+      refreshArchived();
+    } catch (err) {
+      reportActionError(err, "Could not archive board");
+    }
+  };
+
+  /// Restore / delete in the archive panel: the board leaves the panel's list.
+  const archivedBoardAction =
+    (failure: string, run: (id: string) => Promise<unknown>, after?: () => void) => async (id: string) => {
+      try {
+        setArchiveError(null);
+        await run(id);
+        setArchivedBoards((prev) => prev.filter((b) => b.id !== id));
+        after?.();
+      } catch (err) {
+        setArchiveError(`${failure}: ${errorMessage(err)}`);
+        reportActionError(err, failure);
+      }
+    };
+  const handleRestore = archivedBoardAction("Restore failed", (id) => api.restoreBoard(id), () => refetch());
+  const handleDeleteArchived = archivedBoardAction("Delete failed", (id) => api.deleteBoard(id));
+
+  // --- New board ---
+
+  const [newTitle, setNewTitle] = createSignal("");
+  const [adding, setAdding] = createSignal(false);
+
+  const closeAddForm = () => {
+    setAdding(false);
+    setNewTitle("");
+  };
+
+  const handleCreate = async (e: Event) => {
+    e.preventDefault();
+    const title = newTitle().trim();
+    if (!title) return;
+    try {
+      await api.createBoard(title);
+      closeAddForm();
+      refetch();
+    } catch (err) {
+      reportActionError(err, "Could not create board");
+    }
+  };
+
+  // --- Polling & shortcuts ---
+
   onMount(() => {
     clearActionError();
     refreshArchived();
@@ -285,7 +296,7 @@ export default function Home() {
     // Reorder flush refetches when it drains; skipping the tick (without
     // consuming the mtime) lets the next poll pick the change up.
     const stopPoller = startChangePoller({
-      shouldSkip: () => reorderInFlight || !!queuedReorderIds,
+      shouldSkip: reorderQueue.busy,
       onChange: async () => {
         // The refetch recreates the grid's <For> nodes, so an auto-refresh
         // would otherwise drop the keyboard user's focus onto <body>. (The
@@ -301,40 +312,22 @@ export default function Home() {
 
     const navigateGrid = (e: KeyboardEvent) => {
       e.preventDefault();
-      const cards = Array.from(document.querySelectorAll<HTMLElement>(".board-card, .add-board, .add-board-form"));
-      if (cards.length === 0) return;
-      const currentIdx = cards.indexOf(document.activeElement as HTMLElement);
-
-      const grid = document.querySelector(".board-grid") as HTMLElement | null;
-      let cols = 1;
-      if (grid) {
-        cols = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
-      }
-
-      let nextIdx: number;
-      if (currentIdx < 0) {
-        nextIdx = (e.key === "ArrowUp" || e.key === "ArrowLeft") ? cards.length - 1 : 0;
-      } else {
-        switch (e.key) {
-          case "ArrowRight": nextIdx = Math.min(currentIdx + 1, cards.length - 1); break;
-          case "ArrowLeft": nextIdx = Math.max(currentIdx - 1, 0); break;
-          case "ArrowDown": nextIdx = Math.min(currentIdx + cols, cards.length - 1); break;
-          case "ArrowUp": nextIdx = Math.max(currentIdx - cols, 0); break;
-          default: return;
-        }
-      }
-      cards[nextIdx]?.focus();
+      const tiles = Array.from(document.querySelectorAll<HTMLElement>(".board-card, .add-board, .add-board-form"));
+      if (tiles.length === 0) return;
+      const idx = tiles.indexOf(document.activeElement as HTMLElement);
+      // Nothing focused yet: Up/Left enter at the end, Down/Right at the start.
+      const next =
+        idx < 0
+          ? (e.key === "ArrowUp" || e.key === "ArrowLeft" ? tiles.length - 1 : 0)
+          : gridStep(idx, e.key, boardGridColumns(), tiles.length);
+      if (next !== null) tiles[next]?.focus();
     };
 
     const archiveFocusedBoard = (e: KeyboardEvent) => {
-      const focused = document.activeElement as HTMLElement;
-      if (focused?.classList.contains("board-card")) {
-        const boardId = focused.getAttribute("data-board-id");
-        if (boardId) {
-          e.preventDefault();
-          handleArchive(boardId);
-        }
-      }
+      const id = focusedBoardId();
+      if (!id) return;
+      e.preventDefault();
+      handleArchive(id);
     };
 
     const noMods = { ctrl: false, meta: false, alt: false } as const;
@@ -343,16 +336,9 @@ export default function Home() {
     const defs: ShortcutDef[] = [
       { key: "Escape", canFire: () => showArchive(), handler: () => setShowArchive(false) },
       { key: "Escape", canFire: () => showHelp(), handler: () => setShowHelp(false) },
-      { key: "Escape", canFire: () => adding(), handler: () => close() },
+      { key: "Escape", canFire: () => adding(), handler: () => closeAddForm() },
       { key: "n", ...noMods, handler: (e) => { e.preventDefault(); setAdding(true); } },
-      {
-        key: "a", ...noMods,
-        handler: (e) => {
-          e.preventDefault();
-          if (showArchive()) setShowArchive(false);
-          else openArchive();
-        },
-      },
+      { key: "a", ...noMods, handler: (e) => { e.preventDefault(); toggleArchive(); } },
       { key: "?", ...noMods, handler: (e) => { e.preventDefault(); setShowHelp((v) => !v); } },
       { key: "Delete", ...noMods, handler: archiveFocusedBoard },
       { key: "Backspace", ...noMods, handler: archiveFocusedBoard },
@@ -387,77 +373,6 @@ export default function Home() {
     });
   });
 
-  const [newTitle, setNewTitle] = createSignal("");
-  const [adding, setAdding] = createSignal(false);
-
-  const close = () => {
-    setAdding(false);
-    setNewTitle("");
-  };
-
-  const handleCreate = async (e: Event) => {
-    e.preventDefault();
-    const title = newTitle().trim();
-    if (!title) return;
-    try {
-      await api.createBoard(title);
-      close();
-      refetch();
-    } catch (err) {
-      reportActionError(err, "Could not create board");
-    }
-  };
-
-  const handleArchive = async (id: string) => {
-    const title = getBoardTitle(id);
-    const ok = await confirm.ask({
-      message: `Archive "${title}"?`,
-      confirmLabel: "Archive",
-    });
-    if (!ok) return;
-    try {
-      await api.archiveBoard(id);
-      refetch();
-      refreshArchived();
-    } catch (err) {
-      reportActionError(err, "Could not archive board");
-    }
-  };
-
-  const handleRestore = async (id: string) => {
-    try {
-      setArchiveError(null);
-      await api.restoreBoard(id);
-      setArchivedBoards((prev) => prev.filter((b) => b.id !== id));
-      refetch();
-    } catch (err) {
-      const msg = `Restore failed: ${errorMessage(err)}`;
-      setArchiveError(msg);
-      reportActionError(err, "Restore failed");
-    }
-  };
-
-  const handleDeleteArchived = async (id: string) => {
-    try {
-      setArchiveError(null);
-      await api.deleteBoard(id);
-      setArchivedBoards((prev) => prev.filter((b) => b.id !== id));
-    } catch (err) {
-      const msg = `Delete failed: ${errorMessage(err)}`;
-      setArchiveError(msg);
-      reportActionError(err, "Delete failed");
-    }
-  };
-
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") close();
-  };
-
-  const getBoardTitle = (id: string): string => {
-    const b = boardList()?.find(b => b.id === id);
-    return b?.title ?? "this board";
-  };
-
   return (
     <div class="home">
       <NetworkBanner onRetry={retryHome} suppressWhen={!!boards.error} />
@@ -467,13 +382,9 @@ export default function Home() {
         <button
           class={`board-archive-toggle ${showArchive() ? "board-archive-toggle--active" : ""}`}
           title={tip("Archived boards", "A")}
-          onClick={() => { if (showArchive()) { setShowArchive(false); } else { openArchive(); } }}
+          onClick={toggleArchive}
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <polyline points="21 8 21 21 3 21 3 8" />
-            <rect x="1" y="3" width="22" height="5" />
-            <line x1="10" y1="12" x2="14" y2="12" />
-          </svg>
+          <ArchiveIcon />
           Archive
           <Show when={archivedBoards().length > 0}>
             <span> ({archivedBoards().length})</span>
@@ -532,87 +443,56 @@ export default function Home() {
                 )}
               </Show>
               <For each={boardList()}>
-            {(board) => (
-              <A
-                href={`/board/${board.id}`}
-                class="board-card"
-                classList={{ "board-card--light": !!board.color && isLightColor(board.color) }}
-                data-board-id={board.id}
-                draggable={true}
-                onDragStart={(e) => handleBoardDragStart(e, board.id)}
-                onDragEnd={handleBoardDragEnd}
-                style={board.color ? { background: board.color } : {}}
+                {(board) => (
+                  <BoardTile
+                    board={board}
+                    onDragStart={(e) => handleBoardDragStart(e, board.id)}
+                    onDragEnd={handleBoardDragEnd}
+                    onArchive={() => handleArchive(board.id)}
+                  />
+                )}
+              </For>
+              <Show
+                when={adding()}
+                fallback={
+                  <button class="board-card add-board" onClick={() => setAdding(true)} title={tip("Create new board", "N")}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                    <span>Create new board</span>
+                  </button>
+                }
               >
-                <span class="board-card-body">
-                  <span class="board-card-link">{board.title}</span>
-                  <Show when={board.stats}>
-                    {(s) => (
-                      <span class="board-card-meta">
-                        <span class="board-card-count">{s().cards === 1 ? "1 card" : `${s().cards} cards`}</span>
-                        <Show when={s().overdue > 0}>
-                          <span class="board-card-overdue">{s().overdue} overdue</span>
-                        </Show>
-                        <Show when={s().edited_at > 0}>
-                          <span class="board-card-edited" title={new Date(s().edited_at).toLocaleString()}>
-                            Edited {timeAgo(s().edited_at)}
-                          </span>
-                        </Show>
-                      </span>
-                    )}
-                  </Show>
-                </span>
-                <button
-                  class="board-card-delete"
-                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleArchive(board.id); }}
-                  title={tip("Archive board", "Del")}
+                <form
+                  class="board-card add-board-form"
+                  onSubmit={handleCreate}
+                  onKeyDown={(e) => e.key === "Escape" && closeAddForm()}
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="21 8 21 21 3 21 3 8" />
-                    <rect x="1" y="3" width="22" height="5" />
-                    <line x1="10" y1="12" x2="14" y2="12" />
-                  </svg>
-                </button>
-              </A>
-            )}
-          </For>
-          <Show
-            when={adding()}
-            fallback={
-              <button class="board-card add-board" onClick={() => setAdding(true)} title={tip("Create new board", "N")}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="12" y1="5" x2="12" y2="19" />
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-                <span>Create new board</span>
-              </button>
-            }
-          >
-            <form class="board-card add-board-form" onSubmit={handleCreate} onKeyDown={handleKeyDown}>
-              <input
-                ref={(el) => requestAnimationFrame(() => el.focus())}
-                type="text"
-                placeholder="Board title..."
-                value={newTitle()}
-                onInput={(e) => setNewTitle(e.currentTarget.value)}
-              />
-              <div class="add-board-actions">
-                <button type="submit" class="btn btn-primary">
-                  Add
-                </button>
-                <button type="button" class="btn" onClick={close}>
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </Show>
-        </div>
+                  <input
+                    ref={(el) => requestAnimationFrame(() => el.focus())}
+                    type="text"
+                    placeholder="Board title..."
+                    value={newTitle()}
+                    onInput={(e) => setNewTitle(e.currentTarget.value)}
+                  />
+                  <div class="add-board-actions">
+                    <button type="submit" class="btn btn-primary">
+                      Add
+                    </button>
+                    <button type="button" class="btn" onClick={closeAddForm}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              </Show>
+            </div>
           </Show>
         </Show>
       </Show>
 
       <confirm.Render />
 
-      {/* Archived boards panel */}
       <Show when={showArchive()}>
         <ArchivePanel
           title="Archived Boards"
@@ -640,3 +520,58 @@ export default function Home() {
     </div>
   );
 }
+
+/// One board on the grid: a link with its stats, draggable to reorder.
+function BoardTile(props: {
+  board: Board;
+  onDragStart: (e: DragEvent) => void;
+  onDragEnd: (e: DragEvent) => void;
+  onArchive: () => void;
+}) {
+  return (
+    <A
+      href={`/board/${props.board.id}`}
+      class="board-card"
+      classList={{ "board-card--light": !!props.board.color && isLightColor(props.board.color) }}
+      data-board-id={props.board.id}
+      draggable={true}
+      onDragStart={props.onDragStart}
+      onDragEnd={props.onDragEnd}
+      style={props.board.color ? { background: props.board.color } : {}}
+    >
+      <span class="board-card-body">
+        <span class="board-card-link">{props.board.title}</span>
+        <Show when={props.board.stats}>
+          {(s) => (
+            <span class="board-card-meta">
+              <span class="board-card-count">{s().cards === 1 ? "1 card" : `${s().cards} cards`}</span>
+              <Show when={s().overdue > 0}>
+                <span class="board-card-overdue">{s().overdue} overdue</span>
+              </Show>
+              <Show when={s().edited_at > 0}>
+                <span class="board-card-edited" title={new Date(s().edited_at).toLocaleString()}>
+                  Edited {timeAgo(s().edited_at)}
+                </span>
+              </Show>
+            </span>
+          )}
+        </Show>
+      </span>
+      <button
+        class="board-card-delete"
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); props.onArchive(); }}
+        title={tip("Archive board", "Del")}
+      >
+        <ArchiveIcon />
+      </button>
+    </A>
+  );
+}
+
+const ArchiveIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <polyline points="21 8 21 21 3 21 3 8" />
+    <rect x="1" y="3" width="22" height="5" />
+    <line x1="10" y1="12" x2="14" y2="12" />
+  </svg>
+);

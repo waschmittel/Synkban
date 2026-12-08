@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::config;
 use crate::errors::AppError;
 use crate::models::{Card, Label};
+use crate::store::io::write_atomic;
 use crate::store::{self, MirrorBoard, MirrorSnapshot};
 
 pub use paths::validate_mirror_dir;
@@ -77,6 +78,20 @@ impl Drop for LockFileGuard {
     }
 }
 
+fn export_running() -> AppError {
+    AppError::Conflict("Another mirror export is currently running in this folder".into())
+}
+
+fn is_stale_lock(lock_path: &Path) -> bool {
+    fs::metadata(lock_path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
+        .is_some_and(|age| age > LOCK_STALE_AGE)
+}
+
+/// Cross-process lock on `mirror_dir`; a lock left by a crashed export is
+/// reclaimed once it is stale.
 fn acquire_lockfile(mirror_dir: &Path) -> Result<LockFileGuard, AppError> {
     let lock_path = mirror_dir.join(LOCK_FILE);
     for attempt in 0..2 {
@@ -86,31 +101,18 @@ fn acquire_lockfile(mirror_dir: &Path) -> Result<LockFileGuard, AppError> {
             .open(&lock_path)
         {
             Ok(_) => return Ok(LockFileGuard { path: lock_path }),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempt == 0 => {
-                let stale = fs::metadata(&lock_path)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
-                    .is_some_and(|age| age > LOCK_STALE_AGE);
-                if stale {
-                    let _ = fs::remove_file(&lock_path);
-                    continue;
-                }
-                return Err(AppError::Conflict(
-                    "Another mirror export is currently running in this folder".into(),
-                ));
+            Err(e)
+                if e.kind() == io::ErrorKind::AlreadyExists
+                    && attempt == 0
+                    && is_stale_lock(&lock_path) =>
+            {
+                let _ = fs::remove_file(&lock_path);
             }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                return Err(AppError::Conflict(
-                    "Another mirror export is currently running in this folder".into(),
-                ));
-            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(export_running()),
             Err(e) => return Err(e.into()),
         }
     }
-    Err(AppError::Conflict(
-        "Another mirror export is currently running in this folder".into(),
-    ))
+    Err(export_running())
 }
 
 /// Deterministic 128-bit FNV-1a hasher with length-prefixed framing so changes
@@ -236,12 +238,7 @@ fn hash_index(snapshot: &MirrorSnapshot) -> String {
                     h.feed_str(&c.description_text);
                     h.feed_opt_str(c.due_date.as_deref());
                     h.feed_u64(c.label_ids.len() as u64);
-                    for lid in &c.label_ids {
-                        h.feed_str(lid);
-                        if let Some(lbl) = label_map.get(lid.as_str()) {
-                            h.feed_str(&lbl.name);
-                        }
-                    }
+                    feed_label_names(&mut h, &c.label_ids, &label_map);
                 }
             }
             h.feed_u64(b.archived_cards.len() as u64);
@@ -250,29 +247,27 @@ fn hash_index(snapshot: &MirrorSnapshot) -> String {
                 h.feed_str(&ac.card.title);
                 h.feed_str(&ac.card.description_text);
                 h.feed_opt_str(ac.origin_list_title.as_deref());
-                for lid in &ac.card.label_ids {
-                    h.feed_str(lid);
-                    if let Some(lbl) = label_map.get(lid.as_str()) {
-                        h.feed_str(&lbl.name);
-                    }
-                }
+                feed_label_names(&mut h, &ac.card.label_ids, &label_map);
             }
         }
     }
     h.finish_hex()
 }
 
+fn feed_label_names(h: &mut Hasher128, label_ids: &[String], labels: &BTreeMap<&str, &Label>) {
+    for lid in label_ids {
+        h.feed_str(lid);
+        if let Some(lbl) = labels.get(lid.as_str()) {
+            h.feed_str(&lbl.name);
+        }
+    }
+}
+
 fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = path.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
-    fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })?;
-    Ok(())
+    Ok(write_atomic(path, bytes)?)
 }
 
 fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<bool, AppError> {
@@ -325,11 +320,48 @@ fn cleanup_empty_dirs(mirror_dir: &Path, initial: BTreeSet<PathBuf>) {
     }
 }
 
+/// One card to mirror, with the list label its page shows.
 struct CardWork<'a> {
     board: &'a MirrorBoard,
     list_label: String,
     card: &'a Card,
     is_archived: bool,
+}
+
+impl CardWork<'_> {
+    fn key(&self) -> String {
+        format!("{}/{}", self.board.id, self.card.id)
+    }
+
+    fn rel_dir(&self) -> String {
+        format!("boards/{}/cards/{}", self.board.id, self.card.id)
+    }
+}
+
+/// Every active and archived card of every board, in snapshot order.
+fn card_work(snapshot: &MirrorSnapshot) -> Vec<CardWork<'_>> {
+    let mut work = Vec::new();
+    for board in snapshot
+        .active_boards
+        .iter()
+        .chain(snapshot.archived_boards.iter())
+    {
+        for list in &board.lists {
+            work.extend(list.cards.iter().map(|card| CardWork {
+                board,
+                list_label: list.title.clone(),
+                card,
+                is_archived: false,
+            }));
+        }
+        work.extend(board.archived_cards.iter().map(|ac| CardWork {
+            board,
+            list_label: html::archived_list_label(ac.origin_list_title.as_deref()),
+            card: &ac.card,
+            is_archived: true,
+        }));
+    }
+    work
 }
 
 /// Exports or incrementally updates the Readable Mirror in `mirror_dir`.
@@ -341,9 +373,8 @@ pub fn export_to_dir(data_dir: &Path, mirror_dir: &Path) -> Result<MirrorStats, 
 
     let snapshot = store::snapshot_for_mirror(data_dir)?;
     if let Some(first_warning) = snapshot.warnings.first() {
-        return Err(AppError::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("Mirror aborted because the data folder has unreadable files: {first_warning}"),
+        return Err(AppError::invalid_data(format!(
+            "Mirror aborted because the data folder has unreadable files: {first_warning}"
         )));
     }
 
@@ -351,17 +382,7 @@ pub fn export_to_dir(data_dir: &Path, mirror_dir: &Path) -> Result<MirrorStats, 
     let _lock_guard = acquire_lockfile(&mirror_canon)?;
 
     let manifest_path = mirror_canon.join(MANIFEST_FILE);
-    let prev_manifest: Manifest = if manifest_path.exists() {
-        let bytes = fs::read(&manifest_path)?;
-        serde_json::from_slice(&bytes).map_err(|e| {
-            AppError::Io(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("Existing {MANIFEST_FILE} is unreadable ({e}); refusing to prune"),
-            ))
-        })?
-    } else {
-        Manifest::default()
-    };
+    let prev_manifest = read_manifest(&manifest_path)?;
 
     write_if_changed(
         &mirror_canon.join("README.md"),
@@ -372,144 +393,24 @@ pub fn export_to_dir(data_dir: &Path, mirror_dir: &Path) -> Result<MirrorStats, 
         assets::STYLE_CSS.as_bytes(),
     )?;
 
-    let mut stats = MirrorStats {
-        boards: snapshot.active_boards.len() + snapshot.archived_boards.len(),
-        ..Default::default()
+    let work = card_work(&snapshot);
+    let mut sync = CardSync {
+        data_dir,
+        mirror_dir: &mirror_canon,
+        prev: &prev_manifest,
+        stats: MirrorStats {
+            boards: snapshot.active_boards.len() + snapshot.archived_boards.len(),
+            cards: work.len(),
+            ..Default::default()
+        },
+        dirs_to_check: BTreeSet::new(),
     };
-    let mut dirs_to_check: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut next_cards: BTreeMap<String, ManifestCard> = BTreeMap::new();
-
-    let mut work_items: Vec<CardWork<'_>> = Vec::new();
-    for board in snapshot
-        .active_boards
-        .iter()
-        .chain(snapshot.archived_boards.iter())
-    {
-        for list in &board.lists {
-            for card in &list.cards {
-                work_items.push(CardWork {
-                    board,
-                    list_label: list.title.clone(),
-                    card,
-                    is_archived: false,
-                });
-            }
-        }
-        for ac in &board.archived_cards {
-            let list_label = ac
-                .origin_list_title
-                .as_deref()
-                .map(|t| format!("Archived (from {t})"))
-                .unwrap_or_else(|| "Archived (orphaned)".to_string());
-            work_items.push(CardWork {
-                board,
-                list_label,
-                card: &ac.card,
-                is_archived: true,
-            });
-        }
+    let mut next_cards = BTreeMap::new();
+    for item in &work {
+        next_cards.insert(item.key(), sync.card(item)?);
     }
-
-    stats.cards = work_items.len();
-
-    for item in work_items {
-        let key = format!("{}/{}", item.board.id, item.card.id);
-        let card_rel_dir = format!("boards/{}/cards/{}", item.board.id, item.card.id);
-        let card_rel_file = format!("{card_rel_dir}/card.html");
-        let card_abs_file = mirror_canon.join(&card_rel_file);
-
-        let att_filenames = paths::assign_attachment_filenames(&item.card.attachments);
-        let prev_card = prev_manifest.cards.get(&key);
-
-        let mut next_atts: BTreeMap<String, ManifestAttachment> = BTreeMap::new();
-        for att in &item.card.attachments {
-            let disk_name = &att_filenames[&att.id];
-            let att_rel_path = format!("{card_rel_dir}/attachments/{disk_name}");
-            let att_abs_path = mirror_canon.join(&att_rel_path);
-            let entry = ManifestAttachment {
-                rel_path: att_rel_path.clone(),
-                size: att.size,
-                content_type: att.content_type.clone(),
-                created_at: att.created_at.clone(),
-                filename: att.filename.clone(),
-            };
-            let unchanged = prev_card
-                .and_then(|pc| pc.attachments.get(&att.id))
-                .is_some_and(|pa| pa == &entry)
-                && att_abs_path.exists();
-            if !unchanged {
-                store::copy_attachment_blob(
-                    data_dir,
-                    &item.board.id,
-                    &item.card.id,
-                    &att.id,
-                    &att_abs_path,
-                )?;
-                stats.attachments_copied += 1;
-            }
-            next_atts.insert(att.id.clone(), entry);
-        }
-
-        // Remove stale attachments for this card (deleted or renamed on collision change).
-        if let Some(prev_c) = prev_card {
-            for (att_id, prev_att) in &prev_c.attachments {
-                let kept_same_path = next_atts
-                    .get(att_id)
-                    .is_some_and(|na| na.rel_path == prev_att.rel_path);
-                if !kept_same_path {
-                    remove_owned_file(&mirror_canon, &prev_att.rel_path, &mut dirs_to_check);
-                }
-            }
-        }
-        if next_atts.is_empty() {
-            dirs_to_check.insert(mirror_canon.join(format!("{card_rel_dir}/attachments")));
-        }
-
-        let html_hash = hash_card(
-            item.board,
-            &item.list_label,
-            item.card,
-            item.is_archived,
-            &att_filenames,
-        );
-        let needs_html =
-            prev_card.is_none_or(|pc| pc.html_hash != html_hash) || !card_abs_file.exists();
-        if needs_html {
-            let rendered = html::render_card_html(
-                item.board,
-                &item.list_label,
-                item.card,
-                item.is_archived,
-                &att_filenames,
-            );
-            write_atomic_bytes(&card_abs_file, rendered.as_bytes())?;
-            stats.cards_written += 1;
-        }
-
-        next_cards.insert(
-            key,
-            ManifestCard {
-                board_id: item.board.id.clone(),
-                card_id: item.card.id.clone(),
-                card_file: card_rel_file,
-                html_hash,
-                attachments: next_atts,
-            },
-        );
-    }
-
-    // Prune cards no longer present in the snapshot.
-    for (key, prev_c) in &prev_manifest.cards {
-        if !next_cards.contains_key(key) {
-            for prev_att in prev_c.attachments.values() {
-                remove_owned_file(&mirror_canon, &prev_att.rel_path, &mut dirs_to_check);
-            }
-            remove_owned_file(&mirror_canon, &prev_c.card_file, &mut dirs_to_check);
-            stats.cards_pruned += 1;
-        }
-    }
-
-    cleanup_empty_dirs(&mirror_canon, dirs_to_check);
+    sync.prune_cards_except(&next_cards);
+    cleanup_empty_dirs(&mirror_canon, sync.dirs_to_check);
 
     let index_hash = hash_index(&snapshot);
     let index_path = mirror_canon.join("index.html");
@@ -524,12 +425,152 @@ pub fn export_to_dir(data_dir: &Path, mirror_dir: &Path) -> Result<MirrorStats, 
         cards: next_cards,
     };
     if prev_manifest != next_manifest || !manifest_path.exists() {
-        let manifest_bytes = serde_json::to_vec_pretty(&next_manifest)
-            .map_err(|e| AppError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))?;
+        let manifest_bytes =
+            serde_json::to_vec_pretty(&next_manifest).map_err(AppError::invalid_data)?;
         write_atomic_bytes(&manifest_path, &manifest_bytes)?;
     }
 
-    Ok(stats)
+    Ok(sync.stats)
+}
+
+/// The previous export's manifest; none yet is an empty one. An unreadable
+/// one aborts: without it we can't tell which files we own and may prune.
+fn read_manifest(path: &Path) -> Result<Manifest, AppError> {
+    if !path.exists() {
+        return Ok(Manifest::default());
+    }
+    serde_json::from_slice(&fs::read(path)?).map_err(|e| {
+        AppError::invalid_data(format!(
+            "Existing {MANIFEST_FILE} is unreadable ({e}); refusing to prune"
+        ))
+    })
+}
+
+/// Writes changed cards and attachments relative to the previous manifest,
+/// collecting the directories that may have become empty.
+struct CardSync<'a> {
+    data_dir: &'a Path,
+    mirror_dir: &'a Path,
+    prev: &'a Manifest,
+    stats: MirrorStats,
+    dirs_to_check: BTreeSet<PathBuf>,
+}
+
+impl CardSync<'_> {
+    fn card(&mut self, item: &CardWork<'_>) -> Result<ManifestCard, AppError> {
+        let rel_dir = item.rel_dir();
+        let card_file = format!("{rel_dir}/card.html");
+        let att_filenames = paths::assign_attachment_filenames(&item.card.attachments);
+        let prev_card = self.prev.cards.get(&item.key());
+
+        let attachments = self.attachments(item, &rel_dir, &att_filenames, prev_card)?;
+        if let Some(prev_card) = prev_card {
+            self.remove_stale_attachments(prev_card, &attachments);
+        }
+        if attachments.is_empty() {
+            self.dirs_to_check
+                .insert(self.mirror_dir.join(format!("{rel_dir}/attachments")));
+        }
+
+        let html_hash = hash_card(
+            item.board,
+            &item.list_label,
+            item.card,
+            item.is_archived,
+            &att_filenames,
+        );
+        let card_path = self.mirror_dir.join(&card_file);
+        if prev_card.is_none_or(|pc| pc.html_hash != html_hash) || !card_path.exists() {
+            let rendered = html::render_card_html(
+                item.board,
+                &item.list_label,
+                item.card,
+                item.is_archived,
+                &att_filenames,
+            );
+            write_atomic_bytes(&card_path, rendered.as_bytes())?;
+            self.stats.cards_written += 1;
+        }
+
+        Ok(ManifestCard {
+            board_id: item.board.id.clone(),
+            card_id: item.card.id.clone(),
+            card_file,
+            html_hash,
+            attachments,
+        })
+    }
+
+    /// Copies attachments that are new, changed or missing from the mirror.
+    fn attachments(
+        &mut self,
+        item: &CardWork<'_>,
+        rel_dir: &str,
+        att_filenames: &BTreeMap<String, String>,
+        prev_card: Option<&ManifestCard>,
+    ) -> Result<BTreeMap<String, ManifestAttachment>, AppError> {
+        let mut out = BTreeMap::new();
+        for att in &item.card.attachments {
+            let entry = ManifestAttachment {
+                rel_path: format!("{rel_dir}/attachments/{}", att_filenames[&att.id]),
+                size: att.size,
+                content_type: att.content_type.clone(),
+                created_at: att.created_at.clone(),
+                filename: att.filename.clone(),
+            };
+            let dest = self.mirror_dir.join(&entry.rel_path);
+            let unchanged = prev_card
+                .and_then(|pc| pc.attachments.get(&att.id))
+                .is_some_and(|pa| pa == &entry)
+                && dest.exists();
+            if !unchanged {
+                store::copy_attachment_blob(
+                    self.data_dir,
+                    &item.board.id,
+                    &item.card.id,
+                    &att.id,
+                    &dest,
+                )?;
+                self.stats.attachments_copied += 1;
+            }
+            out.insert(att.id.clone(), entry);
+        }
+        Ok(out)
+    }
+
+    /// Removes attachments deleted since, or renamed by a collision change.
+    fn remove_stale_attachments(
+        &mut self,
+        prev_card: &ManifestCard,
+        next: &BTreeMap<String, ManifestAttachment>,
+    ) {
+        for (att_id, prev_att) in &prev_card.attachments {
+            let kept_same_path = next
+                .get(att_id)
+                .is_some_and(|na| na.rel_path == prev_att.rel_path);
+            if !kept_same_path {
+                remove_owned_file(self.mirror_dir, &prev_att.rel_path, &mut self.dirs_to_check);
+            }
+        }
+    }
+
+    /// Removes the files of cards no longer in the snapshot.
+    fn prune_cards_except(&mut self, keep: &BTreeMap<String, ManifestCard>) {
+        for (key, prev_card) in &self.prev.cards {
+            if keep.contains_key(key) {
+                continue;
+            }
+            for prev_att in prev_card.attachments.values() {
+                remove_owned_file(self.mirror_dir, &prev_att.rel_path, &mut self.dirs_to_check);
+            }
+            remove_owned_file(
+                self.mirror_dir,
+                &prev_card.card_file,
+                &mut self.dirs_to_check,
+            );
+            self.stats.cards_pruned += 1;
+        }
+    }
 }
 
 #[cfg(test)]

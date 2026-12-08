@@ -43,13 +43,7 @@ pub fn reconcile(data_dir: &Path) -> Result<usize, AppError> {
 /// then rewrite the card (which strips the embedded copy).
 fn migrate_board(data_dir: &Path, board_id: &str) -> Result<usize, AppError> {
     let mut n = 0;
-    let mut card_files: Vec<PathBuf> = Vec::new();
-    for list_id in crate::store::walk::list_ids(data_dir, board_id)? {
-        collect_json(&cards_dir(data_dir, board_id, &list_id), &mut card_files);
-    }
-    collect_json(&archived_cards_dir(data_dir, board_id), &mut card_files);
-
-    for path in card_files {
+    for path in card_files(data_dir, board_id)? {
         // A single corrupt card must not abort the whole startup sweep — skip
         // it (with a warning) so migration/cleanup still runs for the rest.
         let mut card = match read_card(&path) {
@@ -154,46 +148,44 @@ fn sweep_card_dir(dir: &Path) -> usize {
 }
 
 fn live_card_ids(data_dir: &Path, board_id: &str) -> Result<HashSet<String>, AppError> {
-    let mut ids = HashSet::new();
-    for list_id in crate::store::walk::list_ids(data_dir, board_id)? {
-        collect_ids(&cards_dir(data_dir, board_id, &list_id), &mut ids);
-    }
-    collect_ids(&archived_cards_dir(data_dir, board_id), &mut ids);
-    Ok(ids)
+    Ok(card_files(data_dir, board_id)?
+        .iter()
+        .filter_map(|path| path.file_stem())
+        .map(|stem| stem.to_string_lossy().to_string())
+        .collect())
 }
 
-fn collect_json(dir: &Path, out: &mut Vec<PathBuf>) {
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == "json") {
-                out.push(path);
-            }
-        }
-    }
+/// Every card JSON of the board: in its lists and orphaned.
+fn card_files(data_dir: &Path, board_id: &str) -> Result<Vec<PathBuf>, AppError> {
+    let mut dirs: Vec<PathBuf> = crate::store::walk::list_ids(data_dir, board_id)?
+        .iter()
+        .map(|list_id| cards_dir(data_dir, board_id, list_id))
+        .collect();
+    dirs.push(archived_cards_dir(data_dir, board_id));
+    Ok(dirs.iter().flat_map(|dir| json_files(dir)).collect())
 }
 
-fn collect_ids(dir: &Path, out: &mut HashSet<String>) {
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == "json") {
-                if let Some(stem) = path.file_stem() {
-                    out.insert(stem.to_string_lossy().to_string());
-                }
-            }
-        }
-    }
+fn json_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .collect()
+}
+
+fn past_grace(modified: SystemTime) -> bool {
+    SystemTime::now()
+        .duration_since(modified)
+        .is_ok_and(|age| age > GRACE)
 }
 
 fn older_than_grace(path: &Path) -> bool {
-    let Ok(modified) = fs::metadata(path).and_then(|m| m.modified()) else {
-        return false;
-    };
-    SystemTime::now()
-        .duration_since(modified)
-        .map(|age| age > GRACE)
-        .unwrap_or(false)
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(past_grace)
 }
 
 /// True when every file in the dir is older than the grace window (or the dir
@@ -208,13 +200,7 @@ fn dir_older_than_grace(dir: &Path) -> bool {
             newest = Some(newest.map_or(modified, |n| n.max(modified)));
         }
     }
-    match newest {
-        Some(t) => SystemTime::now()
-            .duration_since(t)
-            .map(|age| age > GRACE)
-            .unwrap_or(false),
-        None => true,
-    }
+    newest.is_none_or(past_grace)
 }
 
 #[cfg(test)]

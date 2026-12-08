@@ -38,18 +38,18 @@ impl MirrorWake {
         cv.notify_all();
     }
 
+    /// Sleeps for `dur` or until notified; a notification that came while
+    /// not waiting returns at once.
     fn wait_timeout(&self, dur: std::time::Duration) {
         let (lock, cv) = &*self.0;
-        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        if *guard {
-            let mut g = guard;
-            *g = false;
-            return;
+        let mut woken = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !*woken {
+            woken = cv
+                .wait_timeout(woken, dur)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
-        let (mut g, _) = cv
-            .wait_timeout(guard, dur)
-            .unwrap_or_else(|e| e.into_inner());
-        *g = false;
+        *woken = false;
     }
 }
 
@@ -308,7 +308,7 @@ pub async fn run_server(
             .app_data(allowed_hosts.clone())
             .app_data(web::Data::new(DesktopMode(false)))
             .app_data(web::Data::new(data_dir.clone()))
-            .app_data(web::PayloadConfig::new(52 * 1024 * 1024))
+            .app_data(web::PayloadConfig::new(MAX_PAYLOAD))
             .configure(configure_routes)
             .default_service(web::get().to(serve_embedded))
     })
@@ -322,6 +322,10 @@ pub async fn run_server(
 /// default 5 s both sides close together and a request on the reused socket
 /// gets ECONNRESET (Node doesn't retry; e2e API calls flaked).
 const KEEP_ALIVE: std::time::Duration = std::time::Duration::from_secs(75);
+
+/// Request body limit: a 50 MB attachment (checked by its handler for a
+/// clear 413) plus headroom, so the upload isn't cut off before that check.
+const MAX_PAYLOAD: usize = 52 * 1024 * 1024;
 
 fn start_mirror_scheduler(data_dir: PathBuf, wake: MirrorWake) {
     std::thread::spawn(move || {
@@ -388,7 +392,7 @@ pub async fn run_desktop_server(
             .app_data(web::Data::new(DesktopMode(true)))
             .app_data(web::Data::new(mirror_wake.clone()))
             .app_data(web::Data::new(data_dir.clone()))
-            .app_data(web::PayloadConfig::new(52 * 1024 * 1024))
+            .app_data(web::PayloadConfig::new(MAX_PAYLOAD))
             .configure(configure_routes)
             .default_service(web::get().to(serve_embedded))
     })

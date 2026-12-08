@@ -12,15 +12,13 @@ import {
   type NodeSpec,
   type NodeType,
 } from "prosemirror-model";
-import { type Command, type EditorState, type Selection, TextSelection } from "prosemirror-state";
-import { setBlockType } from "prosemirror-commands";
-import { GapCursor } from "prosemirror-gapcursor";
+import type { EditorState } from "prosemirror-state";
 import { schema as basicSchema } from "prosemirror-schema-basic";
 import { addListNodes } from "prosemirror-schema-list";
-import { MenuItem } from "prosemirror-menu";
 import { tableNodeSpecs } from "./tables";
 import { isValidLinkHref } from "./links";
 import { ICONS } from "./tableIcons";
+import { isTextStyleActive, setTextStyle } from "./textStyles";
 import schemaSpec from "./schema.json";
 
 export { schemaSpec };
@@ -32,55 +30,32 @@ const ALLOWED_ALERT_KINDS: ReadonlySet<string> = new Set(schemaSpec.allowedAlert
 export type HighlightColor = (typeof schemaSpec.allowedHighlightColors)[number];
 export type AlertKind = (typeof schemaSpec.allowedAlertKinds)[number];
 
+const isString = (v: unknown): v is string => typeof v === "string";
+const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const inSet = (set: ReadonlySet<string>) => (v: unknown) => isString(v) && set.has(v);
+const orNull = (ok: (v: unknown) => boolean) => (v: unknown) => v === null || ok(v);
+
+/// The attribute types of `schema.json`: a check and what it expects.
+const ATTR_TYPES = new Map<string, [ok: (v: unknown) => boolean, expected: string]>(Object.entries({
+  number: [isFiniteNumber, "number"],
+  boolean: [(v) => typeof v === "boolean", "boolean"],
+  string: [isString, "string"],
+  "string|null": [orNull(isString), "string or null"],
+  non_empty_string: [(v) => isString(v) && v.length > 0, "non-empty string"],
+  colwidth: [orNull((v) => Array.isArray(v) && v.every(isFiniteNumber)), "colwidth array or null"],
+  align: [orNull(inSet(ALLOWED_ALIGNMENTS)), "valid align or null"],
+  link_href: [(v) => isString(v) && isValidLinkHref(v), "valid link href"],
+  highlight_color: [inSet(ALLOWED_HIGHLIGHT_COLORS), "valid highlight color"],
+  alert_kind: [inSet(ALLOWED_ALERT_KINDS), "valid alert kind"],
+}));
+
 function attrValidator(type: string): (value: unknown) => void {
-  switch (type) {
-    case "number":
-      return (v) => {
-        if (typeof v !== "number" || !Number.isFinite(v)) throw new RangeError("Expected number");
-      };
-    case "boolean":
-      return (v) => {
-        if (typeof v !== "boolean") throw new RangeError("Expected boolean");
-      };
-    case "string":
-      return (v) => {
-        if (typeof v !== "string") throw new RangeError("Expected string");
-      };
-    case "string|null":
-      return (v) => {
-        if (v !== null && typeof v !== "string") throw new RangeError("Expected string or null");
-      };
-    case "non_empty_string":
-      return (v) => {
-        if (typeof v !== "string" || v.length === 0) throw new RangeError("Expected non-empty string");
-      };
-    case "colwidth":
-      return (v) => {
-        if (v !== null && (!Array.isArray(v) || !v.every((n) => typeof n === "number" && Number.isFinite(n))))
-          throw new RangeError("Expected colwidth array or null");
-      };
-    case "align":
-      return (v) => {
-        if (v !== null && (typeof v !== "string" || !ALLOWED_ALIGNMENTS.has(v)))
-          throw new RangeError("Expected valid align or null");
-      };
-    case "link_href":
-      return (v) => {
-        if (typeof v !== "string" || !isValidLinkHref(v)) throw new RangeError("Expected valid link href");
-      };
-    case "highlight_color":
-      return (v) => {
-        if (typeof v !== "string" || !ALLOWED_HIGHLIGHT_COLORS.has(v))
-          throw new RangeError("Expected valid highlight color");
-      };
-    case "alert_kind":
-      return (v) => {
-        if (typeof v !== "string" || !ALLOWED_ALERT_KINDS.has(v))
-          throw new RangeError("Expected valid alert kind");
-      };
-    default:
-      throw new Error(`Unknown schema attribute type: ${type}`);
-  }
+  const known = ATTR_TYPES.get(type);
+  if (!known) throw new Error(`Unknown schema attribute type: ${type}`);
+  const [ok, expected] = known;
+  return (v) => {
+    if (!ok(v)) throw new RangeError(`Expected ${expected}`);
+  };
 }
 
 interface JsonAttrSpec {
@@ -112,6 +87,15 @@ function buildAttrs(raw?: Record<string, JsonAttrSpec>): Record<string, Attribut
   }
   return out;
 }
+
+/// `getAttrs` copying the DOM attribute `domAttr` into node attribute `attr`;
+/// elements without it (or with a value `valid` rejects) don't match.
+const requiredAttr =
+  (domAttr: string, attr: string, valid: (value: string) => boolean = () => true) =>
+  (dom: HTMLElement) => {
+    const value = dom.getAttribute(domAttr);
+    return value && valid(value) ? { [attr]: value } : false;
+  };
 
 /// Inline reference to an *image attachment* of the card (`att` = attachment
 /// id), not a URL — the editor renders it from the attachment endpoints
@@ -160,10 +144,7 @@ const footnoteRefSpec: NodeSpec = {
   parseDOM: [
     {
       tag: "sup.footnote-ref[data-fn-id]",
-      getAttrs: (dom) => {
-        const id = (dom as HTMLElement).getAttribute("data-fn-id");
-        return id ? { id } : false;
-      },
+      getAttrs: requiredAttr("data-fn-id", "id"),
     },
   ],
   toDOM: (node) => ["sup", { class: "footnote-ref", "data-fn-id": node.attrs.id }, "[?]"],
@@ -184,10 +165,7 @@ const footnoteDefSpec: NodeSpec = {
   parseDOM: [
     {
       tag: "div.footnote-def[data-fn-id]",
-      getAttrs: (dom) => {
-        const id = (dom as HTMLElement).getAttribute("data-fn-id");
-        return id ? { id } : false;
-      },
+      getAttrs: requiredAttr("data-fn-id", "id"),
     },
   ],
   toDOM: (node) => ["div", { class: "footnote-def", "data-fn-id": node.attrs.id }, 0],
@@ -203,10 +181,7 @@ const alertSpec: NodeSpec = {
   parseDOM: [
     {
       tag: "div.editor-alert[data-alert]",
-      getAttrs: (dom) => {
-        const kind = (dom as HTMLElement).getAttribute("data-alert");
-        return kind && ALLOWED_ALERT_KINDS.has(kind) ? { kind } : false;
-      },
+      getAttrs: requiredAttr("data-alert", "kind", (kind) => ALLOWED_ALERT_KINDS.has(kind)),
     },
   ],
   toDOM: (node) => ["div", { class: "editor-alert", "data-alert": node.attrs.kind }, 0],
@@ -216,10 +191,7 @@ const highlightSpec: MarkSpec = {
   parseDOM: [
     {
       tag: "mark[data-highlight]",
-      getAttrs: (dom) => {
-        const color = (dom as HTMLElement).getAttribute("data-highlight");
-        return color && ALLOWED_HIGHLIGHT_COLORS.has(color) ? { color } : false;
-      },
+      getAttrs: requiredAttr("data-highlight", "color", (color) => ALLOWED_HIGHLIGHT_COLORS.has(color)),
     },
   ],
   toDOM: (mark) => ["mark", { "data-highlight": mark.attrs.color }, 0],
@@ -242,6 +214,16 @@ const baseNodes = addListNodes(
   .update("image", imageSpec);
 
 const GAP_CURSOR_BLOCKS = new Set(["code_block", "lua_block", "blockquote", "alert", "bullet_list", "ordered_list"]);
+const NO_GAP_CURSOR_INSIDE = new Set(["list_item", "footnote_list", "footnote_def"]);
+
+/// A gap cursor may sit beside blocks typing can't escape, anywhere at doc
+/// level, and never inside list items or footnotes.
+function gapCursorSpec(name: string): Partial<NodeSpec> {
+  if (GAP_CURSOR_BLOCKS.has(name)) return { createGapCursor: true };
+  if (name === "doc") return { allowGapCursor: true };
+  if (NO_GAP_CURSOR_INSIDE.has(name)) return { allowGapCursor: false };
+  return {};
+}
 
 const nodes: Record<string, NodeSpec> = {};
 for (const [name, spec] of Object.entries(schemaSpec.nodes as Record<string, JsonNodeSpec>)) {
@@ -255,11 +237,7 @@ for (const [name, spec] of Object.entries(schemaSpec.nodes as Record<string, Jso
     marks: spec.marks,
     code: spec.code,
     attrs: buildAttrs(spec.attrs),
-    ...(GAP_CURSOR_BLOCKS.has(name) ? { createGapCursor: true } : {}),
-    ...(name === "doc" ? { allowGapCursor: true } : {}),
-    ...(name === "list_item" || name === "footnote_list" || name === "footnote_def"
-      ? { allowGapCursor: false }
-      : {}),
+    ...gapCursorSpec(name),
   };
 }
 
@@ -359,174 +337,26 @@ export function validateDescription(description: string): PmNode | null {
   return doc;
 }
 
-function selectionEnd(state: EditorState): number {
-  const { from, to, $to } = state.selection;
-  return $to.parentOffset === 0 && to > from ? Math.max(from, $to.before()) : to;
-}
-
-function isTextStyleActive(state: EditorState, nodeType: NodeType, attrs: Attrs | null): boolean {
-  const sel = state.selection as Selection & { node?: PmNode };
-  if (sel.node) return sel.node.hasMarkup(nodeType, attrs);
-  if (sel instanceof GapCursor) return false;
-  const { from, $from, $to } = sel;
-  if ($from.sameParent($to) && $from.parent.isTextblock) {
-    return $from.parent.hasMarkup(nodeType, attrs);
-  }
-  const end = selectionEnd(state);
-  let saw = false;
-  let all = true;
-  state.doc.nodesBetween(from, end, (node) => {
-    if (!node.isTextblock) return true;
-    saw = true;
-    if (!node.hasMarkup(nodeType, attrs)) all = false;
-    return false;
-  });
-  return saw && all;
-}
-
-function splitCodeBlockToTextblocks(
-  state: EditorState,
-  dispatch: ((tr: any) => void) | undefined,
-  nodeType: NodeType,
-  attrs: Attrs | null,
-): boolean {
-  const sel = state.selection;
-  if (!(sel instanceof TextSelection)) return false;
-  const { $from, $to } = sel;
-  if (!$from.sameParent($to) || !$from.parent.type.spec.code || nodeType.spec.code) return false;
-  const text = $from.parent.textContent;
-  if (!text.includes("\n") || $from.depth < 1) return false;
-  const parent = $from.node($from.depth - 1);
-  const idx = $from.index($from.depth - 1);
-  if (!parent.canReplaceWith(idx, idx + 1, nodeType)) return false;
-
-  if (dispatch) {
-    const lines = text.split("\n");
-    const blockStart = $from.before();
-    const blockEnd = $from.after();
-    const fromOff = sel.from - $from.start();
-    const toOff = sel.to - $from.start();
-    const paraType = state.schema.nodes.paragraph;
-    const nodes: PmNode[] = [];
-
-    let offset = 0;
-    let outPos = blockStart;
-    let newFrom = blockStart + 1;
-    let newTo = blockStart + 1;
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const lineStart = offset;
-      const lineEnd = offset + line.length;
-      const touched = fromOff <= lineEnd && toOff >= lineStart;
-      const type = nodeType === paraType || touched ? nodeType : paraType;
-      const node = type.create(type === nodeType ? attrs : null, line ? [state.schema.text(line)] : undefined);
-      nodes.push(node);
-      if (fromOff >= lineStart && fromOff <= lineEnd) newFrom = outPos + 1 + (fromOff - lineStart);
-      if (toOff >= lineStart && toOff <= lineEnd) newTo = outPos + 1 + (toOff - lineStart);
-      outPos += node.nodeSize;
-      offset = lineEnd + 1;
-    }
-
-    const forward = sel.anchor <= sel.head;
-    const tr = state.tr.replaceWith(blockStart, blockEnd, nodes);
-    tr.setSelection(TextSelection.create(tr.doc, forward ? newFrom : newTo, forward ? newTo : newFrom));
-    dispatch(tr.scrollIntoView());
-  }
-  return true;
-}
-
-function mergeSiblingBlocksToCode(
-  state: EditorState,
-  dispatch: ((tr: any) => void) | undefined,
-  nodeType: NodeType,
-  attrs: Attrs | null,
-): boolean {
-  if (!nodeType.spec.code) return false;
-  const { from } = state.selection;
-  const end = selectionEnd(state);
-  if (from >= end) return false;
-  const $start = state.doc.resolve(from);
-  const $end = state.doc.resolve(end);
-  const shared = $start.sharedDepth(end);
-  const parent = $start.node(shared);
-  const startIdx = $start.index(shared);
-  const endIdx = $end.depth > shared ? $end.index(shared) + 1 : $end.index(shared);
-  if (endIdx - startIdx < 2) return false;
-  for (let i = startIdx; i < endIdx; i++) {
-    if (!parent.child(i).isTextblock) return false;
-  }
-  if (!parent.canReplaceWith(startIdx, endIdx, nodeType)) return false;
-
-  if (dispatch) {
-    const replaceFrom = $start.posAtIndex(startIdx, shared);
-    const replaceTo = $start.posAtIndex(endIdx, shared);
-    const lines: string[] = [];
-    for (let i = startIdx; i < endIdx; i++) lines.push(parent.child(i).textContent);
-    const joined = lines.join("\n");
-    const node = nodeType.create(attrs, joined ? [state.schema.text(joined)] : undefined);
-    const tr = state.tr.replaceWith(replaceFrom, replaceTo, node);
-    tr.setSelection(TextSelection.create(tr.doc, replaceFrom + 1, replaceFrom + 1 + joined.length));
-    dispatch(tr.scrollIntoView());
-  }
-  return true;
-}
-
-function setTextStyle(nodeType: NodeType, attrs: Attrs | null): Command {
-  const baseCmd = setBlockType(nodeType, attrs);
-  return (state, dispatch, view) => {
-    if (state.selection instanceof GapCursor) {
-      const { $from } = state.selection;
-      if (!$from.parent.canReplaceWith($from.index(), $from.index(), nodeType)) return false;
-      if (dispatch) {
-        const pos = $from.pos;
-        const tr = state.tr.insert(pos, nodeType.create(attrs));
-        tr.setSelection(TextSelection.create(tr.doc, pos + 1));
-        dispatch(tr.scrollIntoView());
-      }
-      return true;
-    }
-    if (isTextStyleActive(state, nodeType, attrs)) return false;
-    if (splitCodeBlockToTextblocks(state, dispatch, nodeType, attrs)) return true;
-    if (mergeSiblingBlocksToCode(state, dispatch, nodeType, attrs)) return true;
-    return baseCmd(state, dispatch, view);
+function textStyle(label: string, node: NodeType, attrs: Attrs | null, key: string, icon: string) {
+  return {
+    label,
+    node,
+    attrs,
+    key,
+    icon,
+    /// Possible right now (false in table cells, and for the current style).
+    command: setTextStyle(node, attrs),
+    /// Whether the selection's block already has this style.
+    active: (state: EditorState) => isTextStyleActive(state, node, attrs),
   };
 }
 
 /// The text styles of the toolbar dropdown and the Accel+K menu.
 export const TEXT_STYLES = [
-  ...([
-    [1, ICONS.heading1],
-    [2, ICONS.heading2],
-    [3, ICONS.heading3],
-  ] as const).map(([level, icon]) => ({
-    label: `Heading ${level}`,
-    short: `Heading ${level}`,
-    node: schema.nodes.heading,
-    attrs: { level } as Attrs | null,
-    key: String(level),
-    icon,
-  })),
-  { label: "Plain text", short: "Plain text", node: schema.nodes.paragraph, attrs: null, key: "0", icon: ICONS.paragraph },
-  { label: "Code block", short: "Code block", node: schema.nodes.code_block, attrs: null, key: "b", icon: ICONS.codeBlock },
-  { label: "Lua block", short: "Lua block", node: schema.nodes.lua_block, attrs: null, key: "e", icon: ICONS.luaBlock },
-].map((t) => ({
-  ...t,
-  /// Possible right now (false in table cells, and for the current style).
-  command: setTextStyle(t.node, t.attrs),
-  /// Whether the selection's block already has this style.
-  active(state: EditorState) {
-    return isTextStyleActive(state, t.node, t.attrs);
-  },
-  item() {
-    return new MenuItem({
-      title: t.label,
-      label: t.label,
-      run: (state, dispatch, view) => this.command(state, dispatch, view),
-      // The current style stays a (checked) choice instead of greying out.
-      enable: (state: EditorState) => this.command(state) || this.active(state),
-      active: (state: EditorState) => this.active(state),
-    });
-  },
-}));
-
+  textStyle("Heading 1", schema.nodes.heading, { level: 1 }, "1", ICONS.heading1),
+  textStyle("Heading 2", schema.nodes.heading, { level: 2 }, "2", ICONS.heading2),
+  textStyle("Heading 3", schema.nodes.heading, { level: 3 }, "3", ICONS.heading3),
+  textStyle("Plain text", schema.nodes.paragraph, null, "0", ICONS.paragraph),
+  textStyle("Code block", schema.nodes.code_block, null, "b", ICONS.codeBlock),
+  textStyle("Lua block", schema.nodes.lua_block, null, "e", ICONS.luaBlock),
+];

@@ -2,7 +2,7 @@
 
 ## Text styles
 
-`TEXT_STYLES` (`schema.ts`): **Heading 1, 2, 3**, Plain text, Code block, Lua block — always spelled "Heading n", never "H1", in every menu and tooltip, and sharing the same icons across the toolbar dropdown and `Accel+K` menu. The toolbar **Text style** dropdown (`createToolbarDropdown` in `proseEditor.ts`, backed by `floatingPopup.ts` `popover="manual"`, ADR-0033) sits **first** in the toolbar and **shows the current style**; unavailable choices stay **listed but greyed**, the current one is marked; where the style can't change at all (table cells) the **whole dropdown is disabled**. Inline marks (bold, italic, inline code) work everywhere including table cells.
+`TEXT_STYLES` (`schema.ts`): **Heading 1, 2, 3**, Plain text, Code block, Lua block — always spelled "Heading n", never "H1", in every menu and tooltip, and sharing the same icons across the toolbar dropdown and `Accel+K` menu. The toolbar **Text style** dropdown (`createToolbarDropdown` in `editorToolbar.ts`, backed by `floatingPopup.ts` `popover="manual"`, ADR-0033) sits **first** in the toolbar and **shows the current style**; unavailable choices stay **listed but greyed**, the current one is marked; where the style can't change at all (table cells) the **whole dropdown is disabled**. Inline marks (bold, italic, inline code) work everywhere including table cells.
 
 ## The menu
 
