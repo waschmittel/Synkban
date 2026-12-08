@@ -12,7 +12,7 @@
 //! instead of hand-rolling `fs::read_dir` loops.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::errors::AppError;
 use crate::models::{Card, List};
@@ -86,24 +86,30 @@ pub(crate) fn orphaned_cards(data_dir: &Path, board_id: &str) -> Result<Vec<Card
     read_cards_in(data_dir, &archived_cards_dir(data_dir, board_id))
 }
 
+/// Paths of the card files (`*.json`) in a `cards/` or `archived_cards/` dir.
+pub(crate) fn card_paths(dir: &Path) -> Result<Vec<PathBuf>, AppError> {
+    Ok(read_dir_live(dir)?
+        .into_iter()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .collect())
+}
+
 /// Reads every `*.json` card in `dir`, skipping (with a warning) any single
 /// card file that fails to parse so the rest of the list still loads.
 /// Change history is dropped from the result: these cards feed API responses
 /// (history is served on demand) and are never written back from here.
 fn read_cards_in(data_dir: &Path, dir: &Path) -> Result<Vec<Card>, AppError> {
     let mut out = Vec::new();
-    for entry in read_dir_live(dir)? {
-        let path = entry.path();
-        if path.extension().is_some_and(|e| e == "json") {
-            match read_card(&path) {
-                Ok(mut card) => {
-                    card.history = Vec::new();
-                    out.push(card);
-                }
-                // Moved or deleted since listed: not corrupt.
-                Err(e) if is_gone(&e) => {}
-                Err(e) => crate::store::io::warn_skip(data_dir, &path, "card", &e),
+    for path in card_paths(dir)? {
+        match read_card(&path) {
+            Ok(mut card) => {
+                card.history = Vec::new();
+                out.push(card);
             }
+            // Moved or deleted since listed: not corrupt.
+            Err(e) if is_gone(&e) => {}
+            Err(e) => crate::store::io::warn_skip(data_dir, &path, "card", &e),
         }
     }
     Ok(out)
@@ -230,6 +236,22 @@ mod tests {
     fn vanished_dir_is_empty() {
         let d = tmp();
         assert!(read_dir_live(&d.path().join("gone")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn card_paths_lists_only_json_and_tolerates_missing_dir() {
+        let d = tmp();
+        assert!(card_paths(&d.path().join("gone")).unwrap().is_empty());
+        for name in ["a.json", "b.json", "stray.tmp", "noext"] {
+            fs::write(d.path().join(name), b"{}").unwrap();
+        }
+        let mut names: Vec<_> = card_paths(d.path())
+            .unwrap()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["a.json", "b.json"]);
     }
 
     #[test]

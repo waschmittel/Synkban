@@ -1,6 +1,6 @@
 # Data lives in JSON files; `store/` is the only code that touches them
 
-Boards, lists and cards are plain JSON files (`data/boards/{bid}/board.json`, `lists/{lid}/list.json`, `lists/{lid}/cards/{cid}.json`, `archived_cards/{cid}.json`). No database, ever. Only `backend/src/store/` performs data I/O; handlers extract params, call `store::*`, return JSON. `store/walk.rs` is the only `read_dir` walker over the tree and defines what counts as a valid board (dir + `board.json`), list (dir + `list.json`) and card (`*.json`).
+Boards, lists and cards are plain JSON files (`data/boards/{bid}/board.json`, `lists/{lid}/list.json`, `lists/{lid}/cards/{cid}.json`, `archived_cards/{cid}.json`). No database, ever. Only `backend/src/store/` performs data I/O; handlers extract params, call `store::*`, return JSON. `store/walk.rs` is the only enumerator of boards, lists and card files (`card_paths`) and defines what counts as a valid board (dir + `board.json`), list (dir + `list.json`) and card (`*.json`).
 
 ## Why
 

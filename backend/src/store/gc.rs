@@ -162,18 +162,13 @@ fn card_files(data_dir: &Path, board_id: &str) -> Result<Vec<PathBuf>, AppError>
         .map(|list_id| cards_dir(data_dir, board_id, list_id))
         .collect();
     dirs.push(archived_cards_dir(data_dir, board_id));
-    Ok(dirs.iter().flat_map(|dir| json_files(dir)).collect())
-}
-
-fn json_files(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e == "json"))
-        .collect()
+    let mut files = Vec::new();
+    // An unreadable dir aborts the sweep: counting its cards as gone would
+    // reclaim live attachments.
+    for dir in &dirs {
+        files.extend(crate::store::walk::card_paths(dir)?);
+    }
+    Ok(files)
 }
 
 fn past_grace(modified: SystemTime) -> bool {

@@ -100,22 +100,21 @@ fn archive_into_orphans(
     board_id: &str,
     list_id: &str,
 ) -> Result<Vec<String>, AppError> {
-    let cdir = cards_dir(data_dir, board_id, list_id);
-    let mut ids = Vec::new();
-    if !cdir.exists() {
-        return Ok(ids);
-    }
     let archive_dir = archived_cards_dir(data_dir, board_id);
-    for entry in fs::read_dir(&cdir)? {
-        let path = entry?.path();
-        if path.extension().is_some_and(|e| e == "json") {
-            let mut card = read_card(&path)?;
-            card.archived = true;
-            card.archived_at = Some(now_timestamp());
-            fs::create_dir_all(&archive_dir)?;
-            write_card(&archive_dir.join(format!("{}.json", card.id)), &mut card)?;
-            ids.push(card.id);
-        }
+    let mut ids = Vec::new();
+    // Strict, unlike board reads, and all read before any write: a card that
+    // can't be read stops the delete before anything is copied, rather than
+    // vanishing with its list or leaving duplicates in the archive.
+    let cards = walk::card_paths(&cards_dir(data_dir, board_id, list_id))?
+        .iter()
+        .map(|path| read_card(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    for mut card in cards {
+        card.archived = true;
+        card.archived_at = Some(now_timestamp());
+        fs::create_dir_all(&archive_dir)?;
+        write_card(&archive_dir.join(format!("{}.json", card.id)), &mut card)?;
+        ids.push(card.id);
     }
     Ok(ids)
 }
@@ -238,6 +237,24 @@ mod tests {
         let archived = get_archived_cards(d.path(), &b.id).unwrap();
         assert_eq!(archived.len(), 3);
         assert!(archived.iter().all(|c| c.archived));
+    }
+
+    #[test]
+    fn delete_list_with_unreadable_card_fails_and_keeps_the_list() {
+        let d = tmp();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("List")).unwrap();
+        create_card(d.path(), &l.id, &valid("Card")).unwrap();
+        let corrupt = cards_dir(d.path(), &b.id, &l.id).join("corrupt.json");
+        fs::write(&corrupt, b"{ broken").unwrap();
+
+        assert!(delete_list(d.path(), &l.id).is_err());
+        assert!(list_dir(d.path(), &b.id, &l.id).exists());
+        assert!(corrupt.exists());
+        assert!(
+            !archived_cards_dir(d.path(), &b.id).exists(),
+            "nothing copied before the failure"
+        );
     }
 
     #[test]
