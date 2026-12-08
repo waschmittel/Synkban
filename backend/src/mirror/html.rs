@@ -117,7 +117,7 @@ fn is_safe_url(u: &str) -> bool {
         .any(|p| u.len() > p.len() && u[..p.len()].eq_ignore_ascii_case(p))
 }
 
-fn fnv1a_32_hex(s: &str) -> String {
+pub(super) fn fnv1a_32_hex(s: &str) -> String {
     let mut h: u32 = 0x811c_9dc5;
     for c in s.encode_utf16() {
         h ^= u32::from(c);

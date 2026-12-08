@@ -1,6 +1,8 @@
 pub mod config;
 pub mod drafts;
 pub mod errors;
+#[cfg(test)]
+mod golden;
 pub mod guard;
 pub mod handlers;
 pub mod mirror;

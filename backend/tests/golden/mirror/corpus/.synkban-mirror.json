@@ -1,0 +1,231 @@
+{
+  "version": 2,
+  "index_hash": "4c5ff3c62b2f6f88aa417e2263cc5806",
+  "cards": {
+    "b-main/c-archived-legacy": {
+      "board_id": "b-main",
+      "card_id": "c-archived-legacy",
+      "card_file": "boards/b-main/cards/c-archived-legacy/card.html",
+      "html_hash": "8ca764080ec7dbc7c8041a13e11780e5",
+      "attachments": {}
+    },
+    "b-main/c-archived-new": {
+      "board_id": "b-main",
+      "card_id": "c-archived-new",
+      "card_file": "boards/b-main/cards/c-archived-new/card.html",
+      "html_hash": "75b831877036ea8a492d9d86df0ab2a9",
+      "attachments": {}
+    },
+    "b-main/c-archived-old": {
+      "board_id": "b-main",
+      "card_id": "c-archived-old",
+      "card_file": "boards/b-main/cards/c-archived-old/card.html",
+      "html_hash": "6845ef9ff662ef336d4ce54cd1db2137",
+      "attachments": {}
+    },
+    "b-main/c-blank-paras": {
+      "board_id": "b-main",
+      "card_id": "c-blank-paras",
+      "card_file": "boards/b-main/cards/c-blank-paras/card.html",
+      "html_hash": "a740586b504ef8b1ba7f9153d01e8456",
+      "attachments": {}
+    },
+    "b-main/c-blocks": {
+      "board_id": "b-main",
+      "card_id": "c-blocks",
+      "card_file": "boards/b-main/cards/c-blocks/card.html",
+      "html_hash": "5fbcbc538748ebc0d9cfa18f4a21facf",
+      "attachments": {}
+    },
+    "b-main/c-doc-array": {
+      "board_id": "b-main",
+      "card_id": "c-doc-array",
+      "card_file": "boards/b-main/cards/c-doc-array/card.html",
+      "html_hash": "d601c7186a5111de50da71739d8379ab",
+      "attachments": {}
+    },
+    "b-main/c-doc-no-content": {
+      "board_id": "b-main",
+      "card_id": "c-doc-no-content",
+      "card_file": "boards/b-main/cards/c-doc-no-content/card.html",
+      "html_hash": "1d46336c3c1b6af8acf68dbdf1dc46a7",
+      "attachments": {}
+    },
+    "b-main/c-due-only": {
+      "board_id": "b-main",
+      "card_id": "c-due-only",
+      "card_file": "boards/b-main/cards/c-due-only/card.html",
+      "html_hash": "3f3c6ca02e97bc6f725be1b736628a78",
+      "attachments": {}
+    },
+    "b-main/c-empty": {
+      "board_id": "b-main",
+      "card_id": "c-empty",
+      "card_file": "boards/b-main/cards/c-empty/card.html",
+      "html_hash": "eb2ba046ecd655807a014c78553ed409",
+      "attachments": {}
+    },
+    "b-main/c-footnotes": {
+      "board_id": "b-main",
+      "card_id": "c-footnotes",
+      "card_file": "boards/b-main/cards/c-footnotes/card.html",
+      "html_hash": "a85fe8a17e8dfe3c8c0c510342687c50",
+      "attachments": {}
+    },
+    "b-main/c-garbage": {
+      "board_id": "b-main",
+      "card_id": "c-garbage",
+      "card_file": "boards/b-main/cards/c-garbage/card.html",
+      "html_hash": "9e9b2e2b787cd3dad21e8c2c8d1ffcd7",
+      "attachments": {}
+    },
+    "b-main/c-kitchen": {
+      "board_id": "b-main",
+      "card_id": "c-kitchen",
+      "card_file": "boards/b-main/cards/c-kitchen/card.html",
+      "html_hash": "dbb0ea8a02b87208559fecb760a6e3e5",
+      "attachments": {
+        "att-con": {
+          "rel_path": "boards/b-main/cards/c-kitchen/attachments/att-con.txt",
+          "size": 13,
+          "content_type": "text/plain",
+          "created_at": "2026-01-02 10:05:00",
+          "filename": "CON.txt"
+        },
+        "att-data1": {
+          "rel_path": "boards/b-main/cards/c-kitchen/attachments/Data.csv",
+          "size": 15,
+          "content_type": "text/csv",
+          "created_at": "2026-01-02 10:04:00",
+          "filename": "Data.csv"
+        },
+        "att-data2": {
+          "rel_path": "boards/b-main/cards/c-kitchen/attachments/att-data2.csv",
+          "size": 15,
+          "content_type": "text/csv",
+          "created_at": "2026-01-02 10:04:00",
+          "filename": "data.csv"
+        },
+        "att-dots": {
+          "rel_path": "boards/b-main/cards/c-kitchen/attachments/att-dots",
+          "size": 14,
+          "content_type": "application/octet-stream",
+          "created_at": "2026-01-02 10:09:00",
+          "filename": "..hidden.."
+        },
+        "att-noext": {
+          "rel_path": "boards/b-main/cards/c-kitchen/attachments/att-noext.md",
+          "size": 15,
+          "content_type": "text/markdown",
+          "created_at": "2026-01-02 10:07:00",
+          "filename": "my notes"
+        },
+        "att-notes": {
+          "rel_path": "boards/b-main/cards/c-kitchen/attachments/notes.txt",
+          "size": 15,
+          "content_type": "text/plain",
+          "created_at": "2026-01-02 10:03:00",
+          "filename": "notes.txt"
+        },
+        "att-report": {
+          "rel_path": "boards/b-main/cards/c-kitchen/attachments/att-report.pdf",
+          "size": 16,
+          "content_type": "application/pdf",
+          "created_at": "2026-01-02 10:02:00",
+          "filename": "Report (1).pdf"
+        },
+        "att-shot": {
+          "rel_path": "boards/b-main/cards/c-kitchen/attachments/shot.png",
+          "size": 14,
+          "content_type": "image/png",
+          "created_at": "2026-01-02 10:01:00",
+          "filename": "shot.png"
+        },
+        "att-tgz": {
+          "rel_path": "boards/b-main/cards/c-kitchen/attachments/att-tgz.tar.gz",
+          "size": 13,
+          "content_type": "application/gzip",
+          "created_at": "2026-01-02 10:06:00",
+          "filename": "Backup 2026.tar.gz"
+        },
+        "att-unicode": {
+          "rel_path": "boards/b-main/cards/c-kitchen/attachments/att-unicode.png",
+          "size": 17,
+          "content_type": "image/png",
+          "created_at": "2026-01-02 10:08:00",
+          "filename": "Über<script>.png"
+        }
+      }
+    },
+    "b-main/c-lua": {
+      "board_id": "b-main",
+      "card_id": "c-lua",
+      "card_file": "boards/b-main/cards/c-lua/card.html",
+      "html_hash": "ea11baa33ed4cbf7c7cefb63a0e42c4e",
+      "attachments": {}
+    },
+    "b-main/c-malformed-json": {
+      "board_id": "b-main",
+      "card_id": "c-malformed-json",
+      "card_file": "boards/b-main/cards/c-malformed-json/card.html",
+      "html_hash": "48bc83afdfc25db5b9747a821a252d35",
+      "attachments": {}
+    },
+    "b-main/c-marks": {
+      "board_id": "b-main",
+      "card_id": "c-marks",
+      "card_file": "boards/b-main/cards/c-marks/card.html",
+      "html_hash": "1048135c33b05cbb9d23aaa156ae366c",
+      "attachments": {}
+    },
+    "b-main/c-orphan": {
+      "board_id": "b-main",
+      "card_id": "c-orphan",
+      "card_file": "boards/b-main/cards/c-orphan/card.html",
+      "html_hash": "877cc019bd3536049d6fee4a73474370",
+      "attachments": {}
+    },
+    "b-main/c-tables": {
+      "board_id": "b-main",
+      "card_id": "c-tables",
+      "card_file": "boards/b-main/cards/c-tables/card.html",
+      "html_hash": "6dcc1abeae32c11eb2045d5673612cb0",
+      "attachments": {}
+    },
+    "b-main/c-unicode": {
+      "board_id": "b-main",
+      "card_id": "c-unicode",
+      "card_file": "boards/b-main/cards/c-unicode/card.html",
+      "html_hash": "c8d01da5ae462a45100c9da81fe4bf29",
+      "attachments": {}
+    },
+    "b-main/c-whitespace": {
+      "board_id": "b-main",
+      "card_id": "c-whitespace",
+      "card_file": "boards/b-main/cards/c-whitespace/card.html",
+      "html_hash": "753de1aac7189ec0240eba22c3b81fdd",
+      "attachments": {}
+    },
+    "b-notes/c-note": {
+      "board_id": "b-notes",
+      "card_id": "c-note",
+      "card_file": "boards/b-notes/cards/c-note/card.html",
+      "html_hash": "a9eee9bd69bce9ee775ce8d8137517a9",
+      "attachments": {}
+    },
+    "b-old/b-old-card": {
+      "board_id": "b-old",
+      "card_id": "b-old-card",
+      "card_file": "boards/b-old/cards/b-old-card/card.html",
+      "html_hash": "e0409ff31ed6367c6b48e6861fe257fd",
+      "attachments": {}
+    },
+    "b-older/b-older-card": {
+      "board_id": "b-older",
+      "card_id": "b-older-card",
+      "card_file": "boards/b-older/cards/b-older-card/card.html",
+      "html_hash": "b7aaf06c5691a4d6cc8832aab8043a9b",
+      "attachments": {}
+    }
+  }
+}

@@ -1,0 +1,191 @@
+<div class="ProseMirror prosemirror-editor ProseMirror-example-setup-style" contenteditable="true" translate="no">
+  <div class="lua-block">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status"></span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" hidden title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code">
+      <span class="lua-tok-keyword">"local"</span>
+      " x = "
+      <span class="lua-tok-number">"1"</span>
+      " "
+      <span class="lua-tok-comment">"-- one"</span>
+      "\n"
+      <span class="lua-tok-keyword">"return"</span>
+      " x + "
+      <span class="lua-tok-number">"1"</span>
+    </pre>
+    <div class="lua-block-result" hidden>
+      <pre class="lua-block-output" hidden></pre>
+      <pre class="lua-block-error" hidden></pre>
+    </div>
+  </div>
+  <div class="lua-block">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status lua-block-status--ran">"Ran"</span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code">
+      <span class="lua-tok-keyword">"local"</span>
+      " x = "
+      <span class="lua-tok-number">"1"</span>
+      " "
+      <span class="lua-tok-comment">"-- one"</span>
+      "\n"
+      <span class="lua-tok-keyword">"return"</span>
+      " x + "
+      <span class="lua-tok-number">"1"</span>
+    </pre>
+    <div class="lua-block-result">
+      <pre class="lua-block-output">"2"</pre>
+      <pre class="lua-block-error" hidden></pre>
+    </div>
+  </div>
+  <div class="lua-block">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status lua-block-status--stale">"Outdated"</span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code">
+      <span class="lua-tok-keyword">"local"</span>
+      " x = "
+      <span class="lua-tok-number">"1"</span>
+      " "
+      <span class="lua-tok-comment">"-- one"</span>
+      "\n"
+      <span class="lua-tok-keyword">"return"</span>
+      " x + "
+      <span class="lua-tok-number">"1"</span>
+    </pre>
+    <div class="lua-block-result lua-block-result--stale">
+      <pre class="lua-block-output">"old"</pre>
+      <pre class="lua-block-error" hidden></pre>
+    </div>
+  </div>
+  <div class="lua-block">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status lua-block-status--error">"Error"</span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code">
+      <span class="lua-tok-keyword">"local"</span>
+      " x = "
+      <span class="lua-tok-number">"1"</span>
+      " "
+      <span class="lua-tok-comment">"-- one"</span>
+      "\n"
+      <span class="lua-tok-keyword">"return"</span>
+      " x + "
+      <span class="lua-tok-number">"1"</span>
+    </pre>
+    <div class="lua-block-result">
+      <pre class="lua-block-output" hidden></pre>
+      <pre class="lua-block-error">"boom\nstack traceback"</pre>
+    </div>
+  </div>
+  <div class="lua-block">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status lua-block-status--error">"Error"</span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code">
+      <span class="lua-tok-keyword">"local"</span>
+      " x = "
+      <span class="lua-tok-number">"1"</span>
+      " "
+      <span class="lua-tok-comment">"-- one"</span>
+      "\n"
+      <span class="lua-tok-keyword">"return"</span>
+      " x + "
+      <span class="lua-tok-number">"1"</span>
+    </pre>
+    <div class="lua-block-result">
+      <pre class="lua-block-output">"partial"</pre>
+      <pre class="lua-block-error">"failed"</pre>
+    </div>
+  </div>
+  <div class="lua-block">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status lua-block-status--ran">"Ran"</span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code">
+      <span class="lua-tok-keyword">"local"</span>
+      " x = "
+      <span class="lua-tok-number">"1"</span>
+      " "
+      <span class="lua-tok-comment">"-- one"</span>
+      "\n"
+      <span class="lua-tok-keyword">"return"</span>
+      " x + "
+      <span class="lua-tok-number">"1"</span>
+    </pre>
+    <div class="lua-block-result">
+      <pre class="lua-block-output">"(no output)"</pre>
+      <pre class="lua-block-error" hidden></pre>
+    </div>
+  </div>
+  <div class="lua-block">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status"></span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" hidden title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code">
+      <span class="lua-tok-builtin">"print"</span>
+      "("
+      <span class="lua-tok-string">"\"<b>\""</span>
+      " .. "
+      <span class="lua-tok-string">"[[long]]"</span>
+      ")"
+    </pre>
+    <div class="lua-block-result" hidden>
+      <pre class="lua-block-output" hidden></pre>
+      <pre class="lua-block-error" hidden></pre>
+    </div>
+  </div>
+  <div class="lua-block">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status"></span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" hidden title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code">
+      <br class="ProseMirror-trailingBreak">
+    </pre>
+    <div class="lua-block-result" hidden>
+      <pre class="lua-block-output" hidden></pre>
+      <pre class="lua-block-error" hidden></pre>
+    </div>
+  </div>
+</div>

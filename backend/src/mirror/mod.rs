@@ -2,6 +2,8 @@
 //! read-only HTML + attachment mirror of saved boards, lists, and cards.
 
 pub mod assets;
+#[cfg(test)]
+mod golden;
 pub mod html;
 pub mod paths;
 pub mod state;

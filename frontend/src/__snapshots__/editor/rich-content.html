@@ -1,0 +1,234 @@
+<div class="ProseMirror prosemirror-editor ProseMirror-example-setup-style" contenteditable="true" translate="no">
+  <h1>"Heading 1"</h1>
+  <h2>"Heading 2"</h2>
+  <h3>"Heading 3"</h3>
+  <p>
+    <strong>"bold"</strong>
+    " "
+    <em>"italic"</em>
+    " "
+    <code>"code"</code>
+    " "
+    <a href="https://example.com/?a=1&amp;b=2" rel="noopener noreferrer" target="_blank">"link"</a>
+    " "
+    <a href="mailto:a@example.com" rel="noopener noreferrer" target="_blank">
+      <em>
+        <strong>
+          <mark data-highlight="green">"all"</mark>
+        </strong>
+      </em>
+    </a>
+    <br>
+    "<script>alert('x')</script> & \"quotes\""
+  </p>
+  <p>
+    <mark data-highlight="yellow">"yellow"</mark>
+    " "
+    <mark data-highlight="orange">"orange"</mark>
+    " "
+    <mark data-highlight="red">"red"</mark>
+    " "
+    <mark data-highlight="pink">"pink"</mark>
+    " "
+    <mark data-highlight="purple">"purple"</mark>
+    " "
+    <mark data-highlight="blue">"blue"</mark>
+    " "
+    <mark data-highlight="green">"green"</mark>
+    " "
+    <mark data-highlight="gray">"gray"</mark>
+    " "
+  </p>
+  <ul>
+    <li>
+      <p>"one"</p>
+    </li>
+    <li>
+      <p>"two"</p>
+      <ul>
+        <li>
+          <p>"two.a"</p>
+          <ol>
+            <li>
+              <p>"deep"</p>
+            </li>
+          </ol>
+        </li>
+      </ul>
+    </li>
+  </ul>
+  <ol start="3">
+    <li>
+      <p>"three"</p>
+    </li>
+    <li>
+      <p>"four"</p>
+    </li>
+  </ol>
+  <blockquote>
+    <p>"Quoted"</p>
+    <blockquote>
+      <p>"Nested"</p>
+    </blockquote>
+  </blockquote>
+  <div class="editor-alert" data-alert="note" role="note">
+    <div class="editor-alert-header">
+      <button class="editor-alert-badge" title="Change alert type" type="button">
+        <span aria-hidden="true" class="editor-alert-icon">
+          <svg aria-hidden="true" fill="currentColor" height="15" style="width:15px;height:15px;flex-shrink:0" viewBox="0 0 16 16" width="15">
+            <path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path>
+          </svg>
+        </span>
+        <span class="editor-alert-title">"Note"</span>
+      </button>
+    </div>
+    <div class="editor-alert-body">
+      <p>"note body"</p>
+    </div>
+  </div>
+  <div class="editor-alert" data-alert="tip" role="note">
+    <div class="editor-alert-header">
+      <button class="editor-alert-badge" title="Change alert type" type="button">
+        <span aria-hidden="true" class="editor-alert-icon">
+          <svg aria-hidden="true" fill="currentColor" height="15" style="width:15px;height:15px;flex-shrink:0" viewBox="0 0 16 16" width="15">
+            <path d="M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"></path>
+          </svg>
+        </span>
+        <span class="editor-alert-title">"Tip"</span>
+      </button>
+    </div>
+    <div class="editor-alert-body">
+      <p>"tip body"</p>
+    </div>
+  </div>
+  <div class="editor-alert" data-alert="important" role="note">
+    <div class="editor-alert-header">
+      <button class="editor-alert-badge" title="Change alert type" type="button">
+        <span aria-hidden="true" class="editor-alert-icon">
+          <svg aria-hidden="true" fill="currentColor" height="15" style="width:15px;height:15px;flex-shrink:0" viewBox="0 0 16 16" width="15">
+            <path d="M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v9.5A1.75 1.75 0 0 1 14.25 13H8.06l-2.573 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h6.5a.25.25 0 0 0 .25-.25v-9.5a.25.25 0 0 0-.25-.25Zm7 2.25v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 9a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path>
+          </svg>
+        </span>
+        <span class="editor-alert-title">"Important"</span>
+      </button>
+    </div>
+    <div class="editor-alert-body">
+      <p>"important body"</p>
+    </div>
+  </div>
+  <div class="editor-alert" data-alert="warning" role="note">
+    <div class="editor-alert-header">
+      <button class="editor-alert-badge" title="Change alert type" type="button">
+        <span aria-hidden="true" class="editor-alert-icon">
+          <svg aria-hidden="true" fill="currentColor" height="15" style="width:15px;height:15px;flex-shrink:0" viewBox="0 0 16 16" width="15">
+            <path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"></path>
+          </svg>
+        </span>
+        <span class="editor-alert-title">"Warning"</span>
+      </button>
+    </div>
+    <div class="editor-alert-body">
+      <p>"warning body"</p>
+    </div>
+  </div>
+  <div class="editor-alert" data-alert="caution" role="note">
+    <div class="editor-alert-header">
+      <button class="editor-alert-badge" title="Change alert type" type="button">
+        <span aria-hidden="true" class="editor-alert-icon">
+          <svg aria-hidden="true" fill="currentColor" height="15" style="width:15px;height:15px;flex-shrink:0" viewBox="0 0 16 16" width="15">
+            <path d="M4.47.22A.749.749 0 0 1 5 0h6c.199 0 .389.079.53.22l4.25 4.25c.141.14.22.331.22.53v6a.749.749 0 0 1-.22.53l-4.25 4.25A.749.749 0 0 1 11 16H5a.749.749 0 0 1-.53-.22L.22 11.53A.749.749 0 0 1 0 11V5c0-.199.079-.389.22-.53Zm.84 1.28L1.5 5.31v5.38l3.81 3.81h5.38l3.81-3.81V5.31L10.69 1.5ZM8 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 4Zm0 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path>
+          </svg>
+        </span>
+        <span class="editor-alert-title">"Caution"</span>
+      </button>
+    </div>
+    <div class="editor-alert-body">
+      <p>"caution body"</p>
+    </div>
+  </div>
+  <pre>
+    <code>"fn main() {\n\tprintln!(\"<&>\");\n}"</code>
+  </pre>
+  <p>
+    "Images: "
+    <img alt="Screenshot" class="editor-image" draggable="true" src="/api/cards/card-1/attachments/att-1/thumb" title="Screenshot">
+    <img alt class="ProseMirror-separator">
+    <img alt class="editor-image editor-image--missing" draggable="true" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2296%22%20height%3D%2240%22%3E%3Crect%20x%3D%22.5%22%20y%3D%22.5%22%20width%3D%2295%22%20height%3D%2239%22%20rx%3D%224%22%20fill%3D%22%23f3f4f6%22%20stroke%3D%22%239ca3af%22%20stroke-dasharray%3D%224%22%2F%3E%3Ctext%20x%3D%2248%22%20y%3D%2224%22%20font-family%3D%22sans-serif%22%20font-size%3D%2211%22%20fill%3D%22%236b7280%22%20text-anchor%3D%22middle%22%3Eimage%20missing%3C%2Ftext%3E%3C%2Fsvg%3E" title=" (attachment missing)">
+    <img alt class="ProseMirror-separator">
+    <br class="ProseMirror-trailingBreak">
+  </p>
+  <table>
+    <tbody>
+      <tr>
+        <th>
+          <p>"Name"</p>
+        </th>
+        <th style="text-align: right;">
+          <p>"Qty"</p>
+        </th>
+      </tr>
+      <tr>
+        <td>
+          <p>"Apple"</p>
+        </td>
+        <td style="text-align: right;">
+          <p>"3"</p>
+        </td>
+      </tr>
+      <tr>
+        <td>
+          <p>
+            <br class="ProseMirror-trailingBreak">
+          </p>
+        </td>
+        <td>
+          <p>
+            <br class="ProseMirror-trailingBreak">
+          </p>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  <table data-matrix>
+    <tbody>
+      <tr>
+        <td>
+          <p>
+            <br class="ProseMirror-trailingBreak">
+          </p>
+        </td>
+        <th>
+          <p>"Mon"</p>
+        </th>
+        <th>
+          <p>"Tue"</p>
+        </th>
+      </tr>
+      <tr>
+        <th>
+          <p>"Ann"</p>
+        </th>
+        <td style="text-align: center;">
+          <p>"x"</p>
+        </td>
+        <td>
+          <p>
+            <br class="ProseMirror-trailingBreak">
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <th>
+          <p>"Bob"</p>
+        </th>
+        <td>
+          <p>"y"</p>
+        </td>
+        <td>
+          <p>"z"</p>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  <p>"مرحبا بالعالم · שלום · 😀 中文"</p>
+</div>

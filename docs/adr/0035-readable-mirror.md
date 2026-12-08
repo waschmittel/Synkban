@@ -22,6 +22,7 @@ Synkban's `Data Directory` uses ProseMirror JSON strings inside card JSON files 
   - If `store::snapshot_for_mirror` reports any corrupt-file warning ([ADR-0001](0001-json-files-no-database.md)), the export aborts before modifying or pruning the mirror.
   - Archived boards and archived cards stay in the mirror until permanently deleted ([ADR-0006](0006-soft-delete-and-archive.md)); only **Saved Cards** are exported ([ADR-0007](0007-card-content-saves-atomically.md)).
 - **Desktop vs. Web Mode:** `DesktopMode(true)` enables `mirror_dir`/`mirror_schedule` in `PUT /api/settings`, `POST /api/mirror/run`, and the in-process scheduler (`config_dir()/mirror-state.json` tracks `last_succeeded_at`, `last_attempt_at`, `last_error`, `cards_mirrored` even when a target drive is disconnected). `DesktopMode(false)` rejects those endpoints (`400`) and exposes `synkban export <output-dir>` for cron or backup hooks.
+- **Tests:** golden mirror trees in `backend/tests/golden/mirror/` (`mirror/golden.rs`; `UPDATE_GOLDEN=1 cargo test --lib mirror`, ADR-0018). Output changes update the corpus and the goldens.
 
 ## Considered and rejected
 

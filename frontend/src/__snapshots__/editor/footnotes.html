@@ -1,0 +1,64 @@
+<div class="ProseMirror prosemirror-editor ProseMirror-example-setup-style" contenteditable="true" translate="no">
+  <p>
+    "A"
+    <sup class="footnote-ref" data-fn-id="a" title="Note A — Click or CtrlEnter to jump">"[1]"</sup>
+    " B"
+    <sup class="footnote-ref" data-fn-id="b" title="Note B &lt;&amp;> — Click or CtrlEnter to jump">"[2]"</sup>
+    " A again"
+    <sup class="footnote-ref" data-fn-id="a" title="Note A — Click or CtrlEnter to jump">"[1]"</sup>
+    <img alt class="ProseMirror-separator">
+    <br class="ProseMirror-trailingBreak">
+  </p>
+  <ul>
+    <li>
+      <p>
+        "in a list"
+        <sup class="footnote-ref" data-fn-id="c" title="Note C — Click or CtrlEnter to jump">"[3]"</sup>
+        <img alt class="ProseMirror-separator">
+        <br class="ProseMirror-trailingBreak">
+      </p>
+    </li>
+  </ul>
+  <section class="footnote-list">
+    <div class="footnote-def" data-fn-id="a">
+      <span class="footnote-def-marker" title="Jump back (CtrlEnter)">"[1]"</span>
+      <div class="footnote-def-content">
+        <p class="footnote-para">"Note A"</p>
+      </div>
+      <span class="footnote-def-actions">
+        <button class="footnote-def-back" title="Jump back (CtrlEnter)" type="button">"↩"</button>
+        <button class="footnote-def-delete" title="Delete footnote" type="button">"×"</button>
+      </span>
+    </div>
+    <div class="footnote-def" data-fn-id="b">
+      <span class="footnote-def-marker" title="Jump back (CtrlEnter)">"[2]"</span>
+      <div class="footnote-def-content">
+        <p class="footnote-para">"Note B <&>"</p>
+      </div>
+      <span class="footnote-def-actions">
+        <button class="footnote-def-back" title="Jump back (CtrlEnter)" type="button">"↩"</button>
+        <button class="footnote-def-delete" title="Delete footnote" type="button">"×"</button>
+      </span>
+    </div>
+    <div class="footnote-def" data-fn-id="c">
+      <span class="footnote-def-marker" title="Jump back (CtrlEnter)">"[3]"</span>
+      <div class="footnote-def-content">
+        <p class="footnote-para">"Note C"</p>
+      </div>
+      <span class="footnote-def-actions">
+        <button class="footnote-def-back" title="Jump back (CtrlEnter)" type="button">"↩"</button>
+        <button class="footnote-def-delete" title="Delete footnote" type="button">"×"</button>
+      </span>
+    </div>
+    <div class="footnote-def footnote-def--orphan" data-fn-id="orphan">
+      <span class="footnote-def-marker" title="Unreferenced footnote (omitted from PDF)">"[—]"</span>
+      <div class="footnote-def-content">
+        <p class="footnote-para">"Unreferenced"</p>
+      </div>
+      <span class="footnote-def-actions">
+        <button class="footnote-def-back" hidden title="Jump back (CtrlEnter)" type="button">"↩"</button>
+        <button class="footnote-def-delete" title="Delete footnote" type="button">"×"</button>
+      </span>
+    </div>
+  </section>
+</div>

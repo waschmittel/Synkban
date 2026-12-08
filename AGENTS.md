@@ -23,7 +23,9 @@ cd electron && pnpm install && pnpm start   # desktop dev (needs the release bin
 
 After any change:
 1. **Backend:** `cd backend && cargo fmt && cargo clippy --all-targets -- -D warnings && cargo build` — fmt-clean, zero clippy/compiler warnings (CI `ci.yml` enforces fmt + clippy). `cargo test` (PDF goldens: `UPDATE_GOLDEN=1 cargo test --lib pdf` after an *intended* layout change, review the diff).
+   Readable Mirror goldens (`tests/golden/mirror/`): `UPDATE_GOLDEN=1 cargo test --lib mirror` after an *intended* HTML change, review the diff.
 2. **Frontend:** `cd frontend && npx tsc --noEmit && npx vitest run && npx vite build`.
+   Editor DOM goldens (`src/__snapshots__/editor/`, `editorSnapshots.test.ts`): `npx vitest run -u` after an *intended* DOM change, review the diff.
 3. **E2E:** `cd frontend && pnpm run test:e2e` (boots `backend/target/release/synkban` on :8091 with temp dirs; needs `pnpm exec playwright install chromium` once). Conventions and caveats: ADR-0018.
 4. **Smoke:** start the server; `curl localhost:8080/api/boards` returns `[]` on a fresh data dir.
 

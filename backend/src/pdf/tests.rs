@@ -552,28 +552,7 @@ fn dump(l: &Layout) -> String {
 /// Compares against `tests/golden/<name>.txt`. Regenerate after an intended
 /// layout change with `UPDATE_GOLDEN=1 cargo test --lib pdf`.
 fn assert_golden(name: &str, actual: &str) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/golden")
-        .join(format!("{name}.txt"));
-    if std::env::var_os("UPDATE_GOLDEN").is_some() {
-        std::fs::write(&path, actual).unwrap();
-        return;
-    }
-    let expected = std::fs::read_to_string(&path)
-        .unwrap_or_else(|_| panic!("missing golden {path:?}; run with UPDATE_GOLDEN=1"));
-    if expected != actual {
-        let line = expected
-            .lines()
-            .zip(actual.lines())
-            .position(|(a, b)| a != b)
-            .unwrap_or(0);
-        panic!(
-            "layout differs from {path:?} at line {}:\n  expected: {}\n  actual:   {}\n(UPDATE_GOLDEN=1 to accept)",
-            line + 1,
-            expected.lines().nth(line).unwrap_or("<eof>"),
-            actual.lines().nth(line).unwrap_or("<eof>")
-        );
-    }
+    crate::golden::assert_file(&crate::golden::dir().join(format!("{name}.txt")), actual);
 }
 
 #[test]

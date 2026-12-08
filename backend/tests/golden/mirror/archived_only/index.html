@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synkban Readable Mirror</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="mirror-index">
+<div class="mirror-shell">
+  <aside class="mirror-sidebar">
+    <div class="mirror-sidebar-header">
+      <h1 class="mirror-title">Synkban Mirror</h1>
+      <input type="search" id="mirror-search" class="mirror-search" placeholder="Filter boards, lists, cards, labels…" aria-label="Filter cards" autocomplete="off">
+    </div>
+    <nav class="mirror-tree" id="mirror-tree" aria-label="Boards and cards">
+      <details class="board-group">
+        <summary class="board-summary"><span class="board-dot" style="--board-color:#0079bf"></span><span>Blank board</span><span class="group-count">0</span></summary>
+        <details class="list-group">
+          <summary class="list-summary"><span>Nothing here</span><span class="group-count">0</span></summary>
+          <ul class="card-list">
+          </ul>
+        </details>
+      </details>
+      <details class="archived-boards-group">
+        <summary class="archived-boards-summary">Archived boards <span class="group-count">1</span></summary>
+      <details class="board-group">
+        <summary class="board-summary"><span class="board-dot" style="--board-color:#0079bf"></span><span>Archived board</span><span class="group-count">1</span></summary>
+        <details class="list-group">
+          <summary class="list-summary"><span>Left empty</span><span class="group-count">0</span></summary>
+          <ul class="card-list">
+          </ul>
+        </details>
+        <details class="list-group list-group--archived">
+          <summary class="list-summary"><span>Archived cards</span><span class="group-count">1</span></summary>
+          <ul class="card-list">
+            <li class="card-item"><a class="card-link is-active" href="boards/b-gone/cards/c-last/card.html" target="detail" data-board="b-gone" data-card="c-last" data-path="Archived board › Archived (orphaned) › Last orphan" data-search="archived board archived (orphaned) last orphan still readable"><span>Last <em>orphan</em></span><span class="card-link-meta">archived</span></a></li>
+          </ul>
+        </details>
+      </details>
+      </details>
+      <p class="mirror-empty" id="mirror-no-match" hidden>No matching cards.</p>
+    </nav>
+  </aside>
+  <main class="mirror-main">
+    <div class="mirror-toolbar">
+      <span class="mirror-breadcrumb" id="detail-breadcrumb">Archived board › Archived › Last orphan</span>
+      <a class="mirror-open-link" id="detail-open-standalone" href="boards/b-gone/cards/c-last/card.html" target="_blank" rel="noopener">Open standalone ↗</a>
+    </div>
+    <iframe class="detail-frame" name="detail" id="detail-frame" src="boards/b-gone/cards/c-last/card.html" title="Card detail"></iframe>
+  </main>
+</div>
+<script>
+(() => {
+  const tree = document.getElementById("mirror-tree");
+  const search = document.getElementById("mirror-search");
+  const frame = document.getElementById("detail-frame");
+  const breadcrumb = document.getElementById("detail-breadcrumb");
+  const openLink = document.getElementById("detail-open-standalone");
+  const noMatch = document.getElementById("mirror-no-match");
+  if (!tree) return;
+
+  const links = Array.from(tree.querySelectorAll("a.card-link"));
+
+  function activate(link, options = {}) {
+    if (!link) return;
+    for (const l of links) l.classList.toggle("is-active", l === link);
+    let p = link.parentElement;
+    while (p && p !== tree) {
+      if (p.tagName === "DETAILS") p.open = true;
+      p = p.parentElement;
+    }
+    const href = link.getAttribute("href");
+    if (frame && href && options.loadFrame !== false) {
+      if (frame.getAttribute("src") !== href) frame.setAttribute("src", href);
+    }
+    if (breadcrumb) breadcrumb.textContent = link.dataset.path || "";
+    if (openLink && href) openLink.setAttribute("href", href);
+    if (options.updateHash !== false && link.dataset.board && link.dataset.card) {
+      try {
+        history.replaceState(null, "", "#" + link.dataset.board + "/" + link.dataset.card);
+      } catch {}
+    }
+    if (options.scrollIntoView) {
+      link.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function applyHash() {
+    const raw = location.hash.replace(/^#/, "");
+    if (!raw) return;
+    const parts = raw.split("/");
+    if (parts.length !== 2) return;
+    const match = links.find(
+      (l) => l.dataset.board === parts[0] && l.dataset.card === parts[1]
+    );
+    if (match) activate(match, { updateHash: false, scrollIntoView: true });
+  }
+
+  tree.addEventListener("click", (e) => {
+    const link = e.target.closest("a.card-link");
+    if (!link) return;
+    e.preventDefault();
+    activate(link);
+  });
+
+  tree.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const active = document.activeElement?.closest?.("a.card-link");
+    if (!active) return;
+    const visible = links.filter((l) => !l.closest(".card-item")?.hidden);
+    const idx = visible.indexOf(active);
+    if (idx < 0) return;
+    const next = visible[idx + (e.key === "ArrowDown" ? 1 : -1)];
+    if (!next) return;
+    e.preventDefault();
+    next.focus();
+    activate(next);
+  });
+
+  if (search) {
+    const applyFilter = () => {
+      const q = search.value.trim().toLowerCase();
+      let anyVisible = false;
+      for (const link of links) {
+        const item = link.closest(".card-item");
+        const hit = !q || (link.dataset.search || "").includes(q);
+        item.hidden = !hit;
+        if (hit) anyVisible = true;
+      }
+      const hasHash = !!location.hash.replace(/^#/, "");
+      for (const lg of tree.querySelectorAll(".list-group")) {
+        const hasCard = !!lg.querySelector(".card-item:not([hidden])");
+        lg.hidden = !hasCard;
+        if (q && hasCard) lg.open = true;
+        else if (!q) lg.open = hasHash && !!lg.querySelector("a.card-link.is-active");
+      }
+      for (const bg of tree.querySelectorAll(".board-group")) {
+        const hasList = !!bg.querySelector(".list-group:not([hidden])");
+        bg.hidden = !hasList;
+        if (q && hasList) bg.open = true;
+        else if (!q) bg.open = hasHash && !!bg.querySelector("a.card-link.is-active");
+      }
+      const archGroup = tree.querySelector(".archived-boards-group");
+      if (archGroup) {
+        const hasBoard = !!archGroup.querySelector(".board-group:not([hidden])");
+        archGroup.hidden = !hasBoard;
+        if (q && hasBoard) archGroup.open = true;
+        else if (!q) archGroup.open = hasHash && !!archGroup.querySelector("a.card-link.is-active");
+      }
+      if (noMatch) noMatch.hidden = anyVisible || links.length === 0;
+    };
+    search.addEventListener("input", applyFilter);
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && search.value) {
+        search.value = "";
+        applyFilter();
+      }
+    });
+  }
+
+  window.addEventListener("hashchange", applyHash);
+  applyHash();
+})();
+</script>
+</body>
+</html>

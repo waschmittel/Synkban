@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "index_hash": "d6a2e60090a0c01d0f83d3409d6c4554",
+  "cards": {
+    "b-gone/c-last": {
+      "board_id": "b-gone",
+      "card_id": "c-last",
+      "card_file": "boards/b-gone/cards/c-last/card.html",
+      "html_hash": "0e06ffc0dd029e0a78e00cafc5b80e48",
+      "attachments": {}
+    }
+  }
+}

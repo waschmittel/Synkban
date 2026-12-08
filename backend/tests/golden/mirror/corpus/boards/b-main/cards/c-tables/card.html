@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tables &amp; matrices — Product &lt;Roadmap&gt; &amp; &quot;Q3&quot; &#39;plan&#39;</title>
+  <link rel="stylesheet" href="../../../../style.css">
+</head>
+<body class="card-page">
+<article class="card-doc">
+  <header class="card-header">
+    <div class="card-breadcrumb"><span class="board-dot" style="--board-color:#1f2937"></span><span>Product &lt;Roadmap&gt; &amp; &quot;Q3&quot; &#39;plan&#39;</span><span aria-hidden="true">›</span><span>Todo</span></div>
+    <h1 class="card-title">Tables &amp; matrices</h1>
+    <dl class="card-meta">
+      <div><dt>Created:</dt><dd>2026-01-02 10:00:00 UTC</dd></div>
+    </dl>
+  </header>
+  <section class="card-section card-description">
+    <h2>Description</h2>
+<p>Plain table:</p>
+<div class="table-wrap">
+<table class="doc-table">
+<tr><th>Name</th><th>Qty</th><th data-align="right">Price</th></tr>
+<tr><td>Apple &lt;&amp;&gt;</td><td data-align="center">3</td><td data-align="right"><strong>1.50</strong></td></tr>
+<tr><td></td><td><p>two</p>
+<p>paragraphs</p>
+</td><td></td></tr>
+</table>
+</div>
+<p>Header column, spans, ragged rows:</p>
+<div class="table-wrap">
+<table class="doc-table">
+<tr><th>A</th><th colspan="2">B+C</th></tr>
+<tr><th>row 1</th><td rowspan="2">tall</td><td>x</td></tr>
+<tr><th>row 2</th><td>y</td></tr>
+<tr><td>short row</td></tr>
+<tr></tr>
+<tr><td>link</td><td><a href="https://example.com" target="_blank" rel="noopener noreferrer">site</a><span class="inline-image-missing">[missing image: cell image]</span></td></tr>
+</table>
+</div>
+<p>Matrix:</p>
+<div class="table-wrap">
+<table class="doc-table doc-table--matrix">
+<tr><td class="matrix-corner"></td><th>Mon</th><th>Tue</th></tr>
+<tr><th>Ann</th><td data-align="center">x</td><td></td></tr>
+<tr><th>Bob (td in header column)</th><td>y</td><td data-align="right">z</td></tr>
+</table>
+</div>
+<p>Matrix with corner content and spans:</p>
+<div class="table-wrap">
+<table class="doc-table doc-table--matrix">
+<tr><td class="matrix-corner"></td><th colspan="2">Both</th></tr>
+<tr><th>r</th><td colspan="2">wide</td></tr>
+</table>
+</div>
+<div class="table-wrap">
+<table class="doc-table">
+<tr><th>no attrs</th><th>→ plain table</th></tr>
+<tr><td>1</td><td>2</td></tr>
+</table>
+</div>
+  </section>
+</article>
+</body>
+</html>
