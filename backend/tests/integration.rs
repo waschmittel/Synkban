@@ -114,6 +114,37 @@ async fn update_card_invalid_due_date_returns_400() {
 }
 
 #[actix_web::test]
+async fn body_errors_answer_with_json_error() {
+    let dir = TempDir::new().unwrap();
+    let app = test::init_service(make_app!(dir.path())).await;
+    let (bid, _, _) = seed_board_list_card!(app);
+
+    let cases = [
+        (format!("/api/boards/{bid}"), r#"{"mode":"grid"}"#),
+        ("/api/boards".to_string(), r#"{"title":"#),
+        ("/api/boards".to_string(), r#"{"title":42}"#),
+    ];
+    for (uri, body) in cases {
+        let req = if uri == "/api/boards" {
+            test::TestRequest::post()
+        } else {
+            test::TestRequest::put()
+        }
+        .uri(&uri)
+        .insert_header(("content-type", "application/json"))
+        .set_payload(body)
+        .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{body}");
+        let json = read_json_body(test::read_body(resp).await);
+        assert!(
+            json["error"].as_str().is_some_and(|m| !m.is_empty()),
+            "{body}: {json}"
+        );
+    }
+}
+
+#[actix_web::test]
 async fn update_card_valid_due_date_returns_200() {
     let dir = TempDir::new().unwrap();
     let dir_path = dir.path().to_path_buf();
@@ -1387,6 +1418,142 @@ fn desktop_mode_configures_validates_and_runs_mirror() {
         let settings = read_json_body(test::read_body(get_resp).await);
         assert_eq!(settings["mirror_status"]["cards_mirrored"], 1);
     });
+}
+
+// -- Settings choices are enums (`StartupView`, `Theme`, `MirrorSchedule`; ADR-0037) --
+
+#[::core::prelude::v1::test]
+fn settings_choices_reject_unknown_values_and_tolerate_hand_edits() {
+    let _lock = CONFIG_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = TempDir::new().unwrap();
+    let cfg_dir = root.path().join("cfg");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    let _env_guard = ConfigEnvGuard::set(&cfg_dir);
+
+    actix_web::rt::System::new().block_on(async move {
+        let app = test::init_service(make_app!(root.path())).await;
+        let put = |body: Value| {
+            test::TestRequest::put()
+                .uri("/api/settings")
+                .set_json(body)
+                .to_request()
+        };
+        let get = || test::TestRequest::get().uri("/api/settings").to_request();
+
+        let defaults = read_json_body(test::read_body(test::call_service(&app, get()).await).await);
+        assert_eq!(defaults["startup_view"], "overview");
+        assert_eq!(defaults["theme"], "system");
+        assert_eq!(defaults["mirror_schedule"], "off");
+
+        for bad in [
+            json!({ "theme": "purple" }),
+            json!({ "theme": "" }),
+            json!({ "theme": "Dark" }),
+            json!({ "startup_view": "x" }),
+            json!({ "theme": "dark", "startup_view": "home" }),
+        ] {
+            let resp = test::call_service(&app, put(bad.clone())).await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{bad}");
+            let body = read_json_body(test::read_body(resp).await);
+            let msg = body["error"].as_str().unwrap_or_default();
+            assert!(msg.contains("unknown variant"), "{bad}: {body}");
+        }
+        // A rejected request stores nothing, not even its valid fields.
+        assert!(!cfg_dir.join("synkban.toml").exists());
+
+        let resp = test::call_service(
+            &app,
+            put(json!({ "theme": "dark", "startup_view": "last" })),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let saved = read_json_body(test::read_body(resp).await);
+        assert_eq!(
+            (saved["theme"].as_str(), saved["startup_view"].as_str()),
+            (Some("dark"), Some("last"))
+        );
+        // Absent leaves a choice unchanged.
+        let resp = test::call_service(&app, put(json!({ "theme": "light" }))).await;
+        let saved = read_json_body(test::read_body(resp).await);
+        assert_eq!(
+            (saved["theme"].as_str(), saved["startup_view"].as_str()),
+            (Some("light"), Some("last"))
+        );
+
+        // A hand-edited unknown value reads as the default; the rest survives.
+        std::fs::write(
+            cfg_dir.join("synkban.toml"),
+            "theme = \"purple\"\nstartup_view = \"last\"\nmirror_schedule = \"hourly\"\n",
+        )
+        .unwrap();
+        let s = read_json_body(test::read_body(test::call_service(&app, get()).await).await);
+        assert_eq!(s["theme"], "system");
+        assert_eq!(s["startup_view"], "last");
+        assert_eq!(s["mirror_schedule"], "off");
+    });
+}
+
+// -- Card JSON matches the generated `Card` type: no `history` (ADR-0005, ADR-0037) --
+
+#[actix_web::test]
+async fn card_responses_never_carry_history() {
+    let dir = TempDir::new().unwrap();
+    let app = test::init_service(make_app!(dir.path())).await;
+    let (bid, _, cid) = seed_board_list_card!(app);
+    let put_card = |body: Value| {
+        test::TestRequest::put()
+            .uri(&format!("/api/cards/{cid}"))
+            .set_json(body)
+            .to_request()
+    };
+    let no_history = |card: &Value, at: &str| {
+        let obj = card
+            .as_object()
+            .unwrap_or_else(|| panic!("{at}: not a card: {card}"));
+        assert!(obj.contains_key("title"), "{at}: {card}");
+        assert!(!obj.contains_key("history"), "{at}: {card}");
+    };
+
+    for title in ["C2", "C3"] {
+        let resp = test::call_service(&app, put_card(json!({ "title": title }))).await;
+        no_history(&read_json_body(test::read_body(resp).await), "PUT card");
+    }
+    let history = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri(&format!("/api/cards/{cid}/history"))
+            .to_request(),
+    )
+    .await;
+    let history = read_json_body(test::read_body(history).await);
+    assert!(
+        history["entries"].as_array().unwrap().len() >= 2,
+        "{history}"
+    );
+
+    let board = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri(&format!("/api/boards/{bid}"))
+            .to_request(),
+    )
+    .await;
+    let board = read_json_body(test::read_body(board).await);
+    no_history(&board["lists"][0]["cards"][0], "GET board");
+
+    let resp = test::call_service(&app, put_card(json!({ "archived": true }))).await;
+    no_history(&read_json_body(test::read_body(resp).await), "archive");
+    let archive = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri(&format!("/api/boards/{bid}/archive"))
+            .to_request(),
+    )
+    .await;
+    no_history(
+        &read_json_body(test::read_body(archive).await)[0],
+        "GET archive",
+    );
 }
 
 #[actix_web::test]

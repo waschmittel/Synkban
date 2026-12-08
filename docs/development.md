@@ -118,71 +118,7 @@ Base URL: `/api`
 
 ### Types
 
-```typescript
-interface Label {
-  id: string;
-  name: string;     // supports **bold** and *italic*
-  color: string;    // hex
-}
-
-interface Attachment {
-  id: string;
-  filename: string;
-  size: number;     // bytes
-  content_type: string;
-  created_at: string;
-}
-
-interface ChecklistItem {
-  id: string;       // minted client-side
-  text: string;
-  done: boolean;
-}
-
-interface Board {
-  id: string;
-  title: string;
-  created_at: string;
-  color?: string;
-  archived: boolean;
-  archived_at?: string;   // UTC, set on archive
-  position: number;
-}
-
-interface Card {
-  id: string;
-  list_id: string;
-  title: string;            // supports **bold** and *italic*
-  description: string;      // ProseMirror doc JSON or empty string
-  description_text: string; // server-derived plain text (used by filter)
-  position: number;
-  created_at: string;
-  label_ids: string[];
-  archived: boolean;
-  archived_at?: string;     // UTC, set on archive
-  attachments: Attachment[];
-  due_date?: string;        // YYYY-MM-DD
-  checklist: ChecklistItem[];
-}
-
-interface ListWithCards {
-  id: string;
-  board_id: string;
-  title: string;
-  position: number;
-  created_at: string;
-  cards: Card[];
-}
-
-interface BoardDetail {
-  id: string;
-  title: string;
-  created_at: string;
-  color?: string;
-  labels: Label[];
-  lists: ListWithCards[];  // sorted by position
-}
-```
+Request and response types are generated from `backend/src/models.rs` into `frontend/src/shared/generated/api.ts` (ADR-0037); read them there.
 
 ### Error responses
 
@@ -242,9 +178,10 @@ tc/
 │       ├── App.tsx                   # Layout shell (header + content + label drawer trigger)
 │       ├── LabelDrawerContext.tsx    # Label-drawer open/close state
 │       ├── BoardHeaderContext.tsx    # Header board title + inline rename state
-│       ├── shared/                   # Cross-cutting: api.ts (only backend access), types.ts (mirrors models.rs), platform, shortcuts, focus/dialog/overlay primitives, network tolerance, settings/theme, colours, drag
+│       ├── shared/                   # Cross-cutting: api.ts (only backend access), types.ts (re-exports generated/api.ts), platform, shortcuts, focus/dialog/overlay primitives, network tolerance, settings/theme, colours, drag
 │       │   ├── api.ts                # Typed fetch wrapper for all API endpoints
-│       │   ├── types.ts              # TypeScript interfaces matching backend models
+│       │   ├── types.ts              # Re-exports generated API types + frontend-only Draft
+│       │   ├── generated/api.ts      # API DTO types generated from models.rs (ts-rs, ADR-0037)
 │       │   ├── boardInput.ts         # isInInput guard (skip shortcuts inside inputs/modals)
 │       │   ├── shortcutRouter.ts     # Global keyboard shortcut dispatch
 │       │   ├── mdInput.ts            # **bold**/*italic* Ctrl+B/I shortcut helper

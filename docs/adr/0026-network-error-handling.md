@@ -15,6 +15,7 @@ Previously every failed request threw an untyped `Error`:
 - **Classify at the API boundary (`api.ts`):**
   - `fetch` rejections (and body-read failures) throw `ApiError(NETWORK_ERROR_MESSAGE, 0, { network: true })`.
   - Non-OK responses parse `{ error }` JSON when available; `502`/`503`/`504` and empty-body/empty-statusText `5xx` responses set `network: true`. Backend `4xx`/`5xx` JSON errors keep `network: false`.
+  - The backend answers every error, including request-body parse failures (malformed JSON, unknown enum variants; `JsonConfig` handler in `configure_routes`), with `{ "error": … }`, so the UI shows the reason rather than `Bad Request`.
   - Helpers `isNetworkError`, `isNotFoundError`, and `errorMessage` are the single source of truth for UI classification and user-facing wording.
   - `serverUnreachable` and `actionError` signals track live connectivity; a monotonic sequence guard ensures an older in-flight response completing after a newer network failure cannot clear `serverUnreachable` or `actionError`. A newer successful (or non-network HTTP) response clears `serverUnreachable` (plus stale network `actionError`s) and notifies `onReconnect` subscribers. `keepalive` unload requests (ADR-0024 crash drafts) never flip `serverUnreachable`.
 - **Never confuse an unreachable server with missing or empty data:**

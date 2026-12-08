@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::config;
 use crate::errors::AppError;
 use crate::log_timestamp;
-use crate::models::MirrorStatus;
+use crate::models::{MirrorSchedule, MirrorStatus};
 
 const STATE_FILE: &str = "mirror-state.json";
 
@@ -155,13 +155,13 @@ pub fn run_configured_mirror(data_dir: &Path) -> Result<MirrorStatus, AppError> 
 }
 
 /// True when the configured schedule (`daily` / `weekly`) is due to run now.
-pub fn is_schedule_due(schedule: &str, now: u64) -> bool {
+pub fn is_schedule_due(schedule: MirrorSchedule, now: u64) -> bool {
     const DAY_MS: u64 = 24 * 60 * 60 * 1000;
     const RETRY_BACKOFF_MS: u64 = 15 * 60 * 1000;
     let interval_ms = match schedule {
-        "daily" => DAY_MS,
-        "weekly" => 7 * DAY_MS,
-        _ => return false,
+        MirrorSchedule::Daily => DAY_MS,
+        MirrorSchedule::Weekly => 7 * DAY_MS,
+        MirrorSchedule::Off => return false,
     };
     let status = load_status();
     if status.running {

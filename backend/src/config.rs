@@ -8,7 +8,9 @@
 //! The config dir is overridable via `SYNKBAN_CONFIG_DIR` (used by the e2e
 //! harness to keep tests away from the real user config).
 
-use serde::{Deserialize, Serialize};
+use crate::models::{MirrorSchedule, StartupView, Theme};
+use serde::de::{DeserializeOwned, IntoDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -17,20 +19,38 @@ use std::sync::Mutex;
 pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_dir: Option<String>,
-    /// "overview" (default) | "last"
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub startup_view: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub startup_view: Option<StartupView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_board_id: Option<String>,
-    /// "system" (default) | "light" | "dark"
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub theme: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub theme: Option<Theme>,
     /// Desktop-only readable mirror output directory.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mirror_dir: Option<String>,
-    /// Desktop-only readable mirror schedule: "off" (default) | "daily" | "weekly".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mirror_schedule: Option<String>,
+    /// Desktop-only readable mirror schedule.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mirror_schedule: Option<MirrorSchedule>,
+}
+
+/// A choice the app doesn't know (hand-edited file) reads as unset instead
+/// of discarding the whole file.
+fn lenient<'de, T: DeserializeOwned, D: Deserializer<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.and_then(|s| {
+        T::deserialize(IntoDeserializer::<serde::de::value::Error>::into_deserializer(s)).ok()
+    }))
 }
 
 /// Serializes read-modify-write cycles from concurrent PUT /api/settings.
@@ -96,17 +116,18 @@ mod tests {
     fn roundtrip_toml() {
         let config = Config {
             data_dir: Some("/tmp/x".into()),
-            startup_view: Some("last".into()),
+            startup_view: Some(StartupView::Last),
             last_board_id: None,
-            theme: Some("dark".into()),
+            theme: Some(Theme::Dark),
             mirror_dir: None,
             mirror_schedule: None,
         };
         let text = toml::to_string_pretty(&config).unwrap();
         let parsed: Config = toml::from_str(&text).unwrap();
         assert_eq!(parsed.data_dir.as_deref(), Some("/tmp/x"));
-        assert_eq!(parsed.startup_view.as_deref(), Some("last"));
-        assert_eq!(parsed.theme.as_deref(), Some("dark"));
+        assert_eq!(parsed.startup_view, Some(StartupView::Last));
+        assert_eq!(parsed.theme, Some(Theme::Dark));
+        assert!(text.contains("theme = \"dark\""), "{text}");
         assert!(parsed.last_board_id.is_none());
         assert!(!text.contains("last_board_id"));
     }
@@ -116,5 +137,17 @@ mod tests {
         let parsed: Config = toml::from_str("").unwrap();
         assert!(parsed.data_dir.is_none());
         assert!(parsed.startup_view.is_none());
+    }
+
+    #[test]
+    fn unknown_choice_reads_as_unset_and_keeps_the_rest() {
+        let parsed: Config = toml::from_str(
+            "data_dir = \"/d\"\ntheme = \"purple\"\nstartup_view = \"last\"\nmirror_schedule = \"hourly\"\n",
+        )
+        .unwrap();
+        assert_eq!(parsed.data_dir.as_deref(), Some("/d"));
+        assert_eq!(parsed.theme, None);
+        assert_eq!(parsed.startup_view, Some(StartupView::Last));
+        assert_eq!(parsed.mirror_schedule, None);
     }
 }

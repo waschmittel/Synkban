@@ -1,5 +1,9 @@
 import { createSignal } from "solid-js";
-import type { Attachment, Board, BoardDetail, BoardMode, Card, CardHistory, ChecklistItem, Draft, Label, ListWithCards, MirrorStatus, Settings, UpdateSettingsPayload } from "./types";
+import type {
+  Attachment, Board, BoardDetail, Card, CardHistory, ChangeCheck, CopyAttachment, CreateBoard, CreateCard, CreateLabel,
+  CreateList, Draft, Label, List, MirrorStatus, ReorderBoards, ReorderLabels, Settings, UpdateBoard, UpdateCard,
+  UpdateLabel, UpdateList, UpdateSettingsPayload, WarningList,
+} from "./types";
 
 const BASE = "/api";
 
@@ -142,8 +146,8 @@ async function parseJson<T>(res: Response, seq: number, keepalive?: boolean): Pr
   }
 }
 
-/// Options for a request with a JSON body.
-const withJson = (method: "POST" | "PUT", data: unknown): RequestInit => ({ method, body: JSON.stringify(data) });
+/// Options for a request with a JSON body; pass the request DTO as `T` for literals.
+const withJson = <T>(method: "POST" | "PUT", data: T): RequestInit => ({ method, body: JSON.stringify(data) });
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const seq = ++requestSeq;
@@ -160,7 +164,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  checkChanges: () => request<{ mtime: number; boards: Record<string, number> }>("/changes"),
+  checkChanges: () => request<ChangeCheck>("/changes"),
 
   getSettings: () => request<Settings>("/settings"),
 
@@ -168,59 +172,45 @@ export const api = {
 
   runMirror: () => request<MirrorStatus>("/mirror/run", { method: "POST" }),
 
-  getWarnings: () => request<{ warnings: string[] }>("/warnings"),
+  getWarnings: () => request<WarningList>("/warnings"),
 
   /// With stats; `today` (local `YYYY-MM-DD`) defines "overdue".
   listBoards: (today?: string) => request<Board[]>(today ? `/boards?today=${today}` : "/boards"),
 
-  createBoard: (title: string) => request<Board>("/boards", withJson("POST", { title })),
+  createBoard: (title: string) => request<Board>("/boards", withJson<CreateBoard>("POST", { title })),
 
   getBoard: (id: string) => request<BoardDetail>(`/boards/${id}`),
 
-  updateBoard: (id: string, data: { title?: string; color?: string | null; archived?: boolean; mode?: BoardMode }) =>
-    request<Board>(`/boards/${id}`, withJson("PUT", data)),
+  updateBoard: (id: string, data: UpdateBoard) => request<Board>(`/boards/${id}`, withJson("PUT", data)),
 
-  archiveBoard: (id: string) => request<Board>(`/boards/${id}`, withJson("PUT", { archived: true })),
+  archiveBoard: (id: string) => request<Board>(`/boards/${id}`, withJson<UpdateBoard>("PUT", { archived: true })),
 
-  restoreBoard: (id: string) => request<Board>(`/boards/${id}`, withJson("PUT", { archived: false })),
+  restoreBoard: (id: string) => request<Board>(`/boards/${id}`, withJson<UpdateBoard>("PUT", { archived: false })),
 
   deleteBoard: (id: string) => request<void>(`/boards/${id}`, { method: "DELETE" }),
 
   listArchivedBoards: () => request<Board[]>("/boards/archive"),
 
-  reorderBoards: (ids: string[]) => request<void>("/boards/order", withJson("PUT", { ids })),
+  reorderBoards: (ids: string[]) => request<void>("/boards/order", withJson<ReorderBoards>("PUT", { ids })),
 
   getArchivedCards: (boardId: string) => request<Card[]>(`/boards/${boardId}/archive`),
 
   createList: (boardId: string, title: string) =>
-    request<ListWithCards>(`/boards/${boardId}/lists`, withJson("POST", { title })),
+    request<List>(`/boards/${boardId}/lists`, withJson<CreateList>("POST", { title })),
 
-  updateList: (id: string, data: { title?: string; position?: number; collapsed?: boolean }) =>
-    request<ListWithCards>(`/lists/${id}`, withJson("PUT", data)),
+  updateList: (id: string, data: UpdateList) => request<List>(`/lists/${id}`, withJson("PUT", data)),
 
   deleteList: (id: string) => request<void>(`/lists/${id}`, { method: "DELETE" }),
 
-  createCard: (listId: string, title: string, extra?: { label_ids?: string[]; due_date?: string }) =>
-    request<Card>(`/lists/${listId}/cards`, withJson("POST", { title, ...extra })),
+  createCard: (listId: string, title: string, extra?: Omit<CreateCard, "title">) =>
+    request<Card>(`/lists/${listId}/cards`, withJson<CreateCard>("POST", { title, ...extra })),
 
-  updateCard: (
-    id: string,
-    data: {
-      title?: string;
-      description?: string;
-      position?: number;
-      list_id?: string;
-      label_ids?: string[];
-      archived?: boolean;
-      due_date?: string | null;
-      checklist?: ChecklistItem[];
-    }
-  ) => request<Card>(`/cards/${id}`, withJson("PUT", data)),
+  updateCard: (id: string, data: UpdateCard) => request<Card>(`/cards/${id}`, withJson("PUT", data)),
 
-  archiveCard: (id: string) => request<Card>(`/cards/${id}`, withJson("PUT", { archived: true })),
+  archiveCard: (id: string) => request<Card>(`/cards/${id}`, withJson<UpdateCard>("PUT", { archived: true })),
 
   restoreCard: (id: string, listId?: string) =>
-    request<Card>(`/cards/${id}`, withJson("PUT", { archived: false, ...(listId ? { list_id: listId } : {}) })),
+    request<Card>(`/cards/${id}`, withJson<UpdateCard>("PUT", { archived: false, ...(listId ? { list_id: listId } : {}) })),
 
   getCardHistory: (id: string) => request<CardHistory>(`/cards/${id}/history`),
 
@@ -237,14 +227,13 @@ export const api = {
   deleteCard: (id: string) => request<void>(`/cards/${id}`, { method: "DELETE" }),
 
   createLabel: (boardId: string, name: string, color?: string) =>
-    request<Label>(`/boards/${boardId}/labels`, withJson("POST", color ? { name, color } : { name })),
+    request<Label>(`/boards/${boardId}/labels`, withJson<CreateLabel>("POST", color ? { name, color } : { name })),
 
   /// `merge`: confirmed merge into a same-named label (409 without it).
-  updateLabel: (id: string, data: { name?: string; color?: string; merge?: boolean }) =>
-    request<Label>(`/labels/${id}`, withJson("PUT", data)),
+  updateLabel: (id: string, data: UpdateLabel) => request<Label>(`/labels/${id}`, withJson("PUT", data)),
 
   reorderLabels: (boardId: string, ids: string[]) =>
-    request<void>(`/boards/${boardId}/labels/order`, withJson("PUT", { ids })),
+    request<void>(`/boards/${boardId}/labels/order`, withJson<ReorderLabels>("PUT", { ids })),
 
   deleteLabel: (id: string) => request<void>(`/labels/${id}`, { method: "DELETE" }),
 
@@ -274,7 +263,7 @@ export const api = {
 
   /// Copies attachment `attId` of card `fromCard` onto `cardId` (pasting an inline image across cards).
   copyAttachment: (cardId: string, fromCard: string, attId: string) =>
-    request<Attachment>(`/cards/${cardId}/attachments/copy`, withJson("POST", { from_card: fromCard, att_id: attId })),
+    request<Attachment>(`/cards/${cardId}/attachments/copy`, withJson<CopyAttachment>("POST", { from_card: fromCard, att_id: attId })),
 
   getAttachmentUrl: (cardId: string, attId: string) => `${BASE}/cards/${cardId}/attachments/${attId}`,
 

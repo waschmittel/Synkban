@@ -11,6 +11,8 @@ pub mod models;
 pub mod pdf;
 pub mod schema;
 pub mod store;
+#[cfg(test)]
+mod ts_bindings;
 
 use actix_web::dev::Service;
 use actix_web::middleware::from_fn;
@@ -89,7 +91,13 @@ pub fn check_token_auth(
 
 /// Registers all `/api/*` routes. Used by both web and desktop server configs and by integration tests.
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
-    cfg.route(
+    // Body errors (malformed JSON, unknown enum variants) answer like every
+    // other 400 — `{"error": …}` — so the UI can show the reason.
+    cfg.app_data(
+        web::JsonConfig::default()
+            .error_handler(|err, _| errors::AppError::BadRequest(err.to_string()).into()),
+    )
+    .route(
         "/api/changes",
         web::get().to(handlers::boards::check_changes),
     )
@@ -336,7 +344,7 @@ fn start_mirror_scheduler(data_dir: PathBuf, wake: MirrorWake) {
         wake.wait_timeout(std::time::Duration::from_secs(3));
         loop {
             let cfg = config::load();
-            let sched = cfg.mirror_schedule.as_deref().unwrap_or("off");
+            let sched = cfg.mirror_schedule.unwrap_or_default();
             if cfg
                 .mirror_dir
                 .as_deref()

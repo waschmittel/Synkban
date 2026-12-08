@@ -1,3 +1,9 @@
+//! API types. The DTOs derive `ts_rs::TS` in tests, generating
+//! `frontend/src/shared/generated/api.ts` (ADR-0037): `ts(optional_fields)`
+//! where a `None` is omitted (`skip_serializing_if`) or may be (requests),
+//! `ts(as = "Option<_>")` for defaulted request fields, `ts(skip)` for fields
+//! never sent.
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Distinguishes "field absent" (None) from "field is null" (Some(None)) during deserialization.
@@ -11,6 +17,7 @@ where
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Label {
     pub id: String,
     pub name: String,
@@ -18,6 +25,7 @@ pub struct Label {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ChecklistItem {
     pub id: String,
     pub text: String,
@@ -25,6 +33,7 @@ pub struct ChecklistItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Attachment {
     pub id: String,
     pub filename: String,
@@ -35,6 +44,7 @@ pub struct Attachment {
 
 /// How a board is laid out (ADR-0022). Stored per board, synced with it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum BoardMode {
     #[default]
@@ -43,6 +53,7 @@ pub enum BoardMode {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct Board {
     pub id: String,
     pub title: String,
@@ -64,6 +75,7 @@ pub struct Board {
 
 /// Home tile summary of a board.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BoardStats {
     /// Active (non-archived) cards.
     pub cards: usize,
@@ -80,6 +92,7 @@ pub struct BoardsQuery {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct List {
     pub id: String,
     pub board_id: String,
@@ -95,6 +108,7 @@ pub struct List {
 /// Position, list, archive state and timestamps are not content. Attachments
 /// are recorded by filename only (the blobs live in sidecar files).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CardContent {
     pub title: String,
     pub description: String,
@@ -110,6 +124,7 @@ pub struct CardContent {
 
 /// One version of a card's content and when it became current.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct HistoryEntry {
     pub at: String,
     #[serde(flatten)]
@@ -119,12 +134,14 @@ pub struct HistoryEntry {
 /// `GET /api/cards/:id/history`: the card's content now, plus its recorded
 /// versions newest first.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CardHistory {
     pub current: CardContent,
     pub entries: Vec<HistoryEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct Card {
     pub id: String,
     pub list_id: String,
@@ -152,10 +169,12 @@ pub struct Card {
     /// Last `HISTORY_LIMIT` versions, oldest first. Persisted in the card file
     /// but stripped from API responses (served by `GET /cards/:id/history`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(skip))]
     pub history: Vec<HistoryEntry>,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct BoardDetail {
     pub id: String,
     pub title: String,
@@ -168,6 +187,7 @@ pub struct BoardDetail {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ListWithCards {
     pub id: String,
     pub board_id: String,
@@ -179,6 +199,7 @@ pub struct ListWithCards {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ChangeCheck {
     pub mtime: u64,
     /// Per-board mtimes so clients can refetch only the board they're viewing
@@ -188,6 +209,7 @@ pub struct ChangeCheck {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct WarningList {
     /// Human-readable data-integrity warnings (e.g. corrupt files the walker
     /// skipped). Empty when everything parsed cleanly.
@@ -195,13 +217,16 @@ pub struct WarningList {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateBoard {
     pub title: String,
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct UpdateBoard {
     pub title: Option<String>,
+    /// `#RRGGBB`; `null` clears it.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub color: Option<Option<String>>,
     pub archived: Option<bool>,
@@ -209,11 +234,13 @@ pub struct UpdateBoard {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreateList {
     pub title: String,
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct UpdateList {
     pub title: Option<String>,
     pub position: Option<f64>,
@@ -221,15 +248,18 @@ pub struct UpdateList {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct CreateCard {
     pub title: String,
     /// Quick-add tokens (`#label`, `due:`), set without a history entry.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>"))]
     pub label_ids: Vec<String>,
     pub due_date: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct UpdateCard {
     pub title: Option<String>,
     pub description: Option<String>,
@@ -237,12 +267,14 @@ pub struct UpdateCard {
     pub list_id: Option<String>,
     pub label_ids: Option<Vec<String>>,
     pub archived: Option<bool>,
+    /// `YYYY-MM-DD`; `null` clears it.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub due_date: Option<Option<String>>,
     pub checklist: Option<Vec<ChecklistItem>>,
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct CreateLabel {
     pub name: String,
     #[serde(default)]
@@ -250,11 +282,13 @@ pub struct CreateLabel {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReorderLabels {
     pub ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct UpdateLabel {
     #[serde(default)]
     pub name: Option<String>,
@@ -262,6 +296,7 @@ pub struct UpdateLabel {
     pub color: Option<String>,
     /// Required (true) when the name matches another label: merging is destructive.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<bool>"))]
     pub merge: bool,
 }
 
@@ -271,17 +306,55 @@ pub struct AttachmentQuery {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CopyAttachment {
     pub from_card: String,
     pub att_id: String,
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReorderBoards {
     pub ids: Vec<String>,
 }
 
+/// Where the app opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum StartupView {
+    /// The board overview.
+    #[default]
+    Overview,
+    /// The last opened board.
+    Last,
+}
+
+/// Colour scheme (ADR-0013).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// Follows the OS.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Desktop-only Readable Mirror schedule (ADR-0035).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum MirrorSchedule {
+    #[default]
+    Off,
+    Daily,
+    Weekly,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct MirrorStatus {
     pub running: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -295,36 +368,42 @@ pub struct MirrorStatus {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SettingsResponse {
-    pub startup_view: String,
-    /// "system" | "light" | "dark"
-    pub theme: String,
+    pub startup_view: StartupView,
+    pub theme: Theme,
+    /// `null` when that board no longer exists or is archived.
     pub last_board_id: Option<String>,
     /// Effective data dir of the running server (may come from CLI/env).
     pub data_dir: String,
     /// data_dir as stored in synkban.toml, if set.
     pub configured_data_dir: Option<String>,
     pub default_data_dir: String,
-    /// Desktop-only readable mirror folder (`None` in Web Mode).
+    /// Desktop-only readable mirror folder (`null` in Web Mode).
     pub mirror_dir: Option<String>,
-    /// Desktop-only readable mirror schedule: "off" | "daily" | "weekly" ("off" in Web Mode).
-    pub mirror_schedule: String,
-    /// Desktop-only live/persisted readable mirror status (`None` in Web Mode).
+    /// Desktop-only readable mirror schedule (`off` in Web Mode).
+    pub mirror_schedule: MirrorSchedule,
+    /// Desktop-only live/persisted readable mirror status (`null` in Web Mode).
     pub mirror_status: Option<MirrorStatus>,
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct UpdateSettings {
-    pub startup_view: Option<String>,
-    /// "system" | "light" | "dark"; absent leaves the current value unchanged.
-    pub theme: Option<String>,
+    pub startup_view: Option<StartupView>,
+    /// Absent leaves the current value unchanged.
+    pub theme: Option<Theme>,
+    /// `null` clears the stored id; absent leaves it unchanged.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub last_board_id: Option<Option<String>>,
+    /// `null` reverts to the default dir; absent leaves it unchanged.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub data_dir: Option<Option<String>>,
+    /// Desktop-only: `null` clears the mirror folder; absent leaves it unchanged.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub mirror_dir: Option<Option<String>>,
-    pub mirror_schedule: Option<String>,
+    /// Desktop-only.
+    pub mirror_schedule: Option<MirrorSchedule>,
 }
 
 /// Partial card update; `None` leaves a field unchanged.

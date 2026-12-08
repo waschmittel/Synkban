@@ -1,6 +1,7 @@
-//! Golden-file assertions for the PDF layout and Readable Mirror tests
-//! (ADR-0018). `UPDATE_GOLDEN=1 cargo test --lib` rewrites the files under
-//! `tests/golden/`; review the diff before committing.
+//! Golden-file assertions for the PDF layout, Readable Mirror and generated
+//! TypeScript tests (ADR-0018). `UPDATE_GOLDEN=1 cargo test --lib` rewrites
+//! the files under `tests/golden/` and `frontend/src/shared/generated/`;
+//! review the diff before committing.
 
 use std::collections::BTreeMap;
 use std::fs;

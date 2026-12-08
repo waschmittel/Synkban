@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::config;
 use crate::errors::AppError;
 use crate::handlers::is_desktop;
-use crate::models::{SettingsResponse, UpdateSettings};
+use crate::models::{MirrorSchedule, SettingsResponse, UpdateSettings};
 use crate::{log_timestamp, mirror, store, DesktopMode, MirrorWake};
 
 /// last_board_id self-heals: an id that no longer resolves to an active board
@@ -17,11 +17,8 @@ fn settings_response(data_dir: &Path, cfg: &config::Config, is_desktop: bool) ->
             .unwrap_or(false)
     });
     SettingsResponse {
-        startup_view: cfg
-            .startup_view
-            .clone()
-            .unwrap_or_else(|| "overview".into()),
-        theme: cfg.theme.clone().unwrap_or_else(|| "system".into()),
+        startup_view: cfg.startup_view.unwrap_or_default(),
+        theme: cfg.theme.unwrap_or_default(),
         last_board_id,
         data_dir: data_dir.display().to_string(),
         configured_data_dir: cfg.data_dir.clone(),
@@ -29,9 +26,8 @@ fn settings_response(data_dir: &Path, cfg: &config::Config, is_desktop: bool) ->
         mirror_dir: cfg.mirror_dir.clone().filter(|_| is_desktop),
         mirror_schedule: cfg
             .mirror_schedule
-            .clone()
             .filter(|_| is_desktop)
-            .unwrap_or_else(|| "off".into()),
+            .unwrap_or_default(),
         mirror_status: is_desktop.then(mirror::load_status),
     }
 }
@@ -83,35 +79,7 @@ pub async fn update_settings(
     Ok(HttpResponse::Ok().json(settings_response(&data_dir, &cfg, is_desktop)))
 }
 
-/// 400 unless `value` is one of `allowed`.
-fn check_choice(field: &str, value: &str, allowed: &[&str]) -> Result<(), AppError> {
-    if allowed.contains(&value) {
-        return Ok(());
-    }
-    Err(AppError::BadRequest(format!(
-        "{field} must be {}, got \"{value}\"",
-        one_of(allowed)
-    )))
-}
-
-/// `"a" or "b"`, `"a", "b", or "c"`.
-fn one_of(choices: &[&str]) -> String {
-    let quoted: Vec<String> = choices.iter().map(|c| format!("\"{c}\"")).collect();
-    match quoted.as_slice() {
-        [] => String::new(),
-        [only] => only.clone(),
-        [a, b] => format!("{a} or {b}"),
-        [init @ .., last] => format!("{}, or {last}", init.join(", ")),
-    }
-}
-
 fn check_general_settings(body: &UpdateSettings) -> Result<(), AppError> {
-    if let Some(view) = &body.startup_view {
-        check_choice("startup_view", view, &["overview", "last"])?;
-    }
-    if let Some(theme) = &body.theme {
-        check_choice("theme", theme, &["system", "light", "dark"])?;
-    }
     if let Some(Some(dir)) = &body.data_dir {
         if dir.trim().is_empty() {
             return Err(AppError::BadRequest("data_dir must not be empty".into()));
@@ -121,12 +89,8 @@ fn check_general_settings(body: &UpdateSettings) -> Result<(), AppError> {
 }
 
 fn apply_general_settings(body: &UpdateSettings, c: &mut config::Config) {
-    if let Some(view) = &body.startup_view {
-        c.startup_view = Some(view.clone());
-    }
-    if let Some(theme) = &body.theme {
-        c.theme = Some(theme.clone());
-    }
+    c.startup_view = body.startup_view.or(c.startup_view);
+    c.theme = body.theme.or(c.theme);
     if let Some(id) = &body.last_board_id {
         c.last_board_id = id.clone();
     }
@@ -138,7 +102,7 @@ fn apply_general_settings(body: &UpdateSettings, c: &mut config::Config) {
 /// Validated Readable Mirror settings to store; `None` leaves a field unchanged.
 struct MirrorChanges {
     dir: Option<Option<String>>,
-    schedule: Option<String>,
+    schedule: Option<MirrorSchedule>,
 }
 
 impl MirrorChanges {
@@ -149,8 +113,8 @@ impl MirrorChanges {
             dir_changed = c.mirror_dir != *dir;
             c.mirror_dir = dir.clone();
         }
-        if let Some(schedule) = &self.schedule {
-            c.mirror_schedule = (schedule != "off").then(|| schedule.clone());
+        if let Some(schedule) = self.schedule {
+            c.mirror_schedule = (schedule != MirrorSchedule::Off).then_some(schedule);
         }
         dir_changed
     }
@@ -172,9 +136,6 @@ fn mirror_changes(
             "Readable mirror is only configurable in Desktop Mode; use `synkban export <dir>` on a server".into(),
         ));
     }
-    if let Some(schedule) = &body.mirror_schedule {
-        check_choice("mirror_schedule", schedule, &["off", "daily", "weekly"])?;
-    }
     let dir = match &body.mirror_dir {
         Some(Some(raw)) => {
             let trimmed = raw.trim();
@@ -195,19 +156,18 @@ fn mirror_changes(
     };
     let resulting_schedule = body
         .mirror_schedule
-        .as_deref()
-        .or(current.mirror_schedule.as_deref())
-        .unwrap_or("off");
-    let schedule = if resulting_dir.is_none() && resulting_schedule != "off" {
+        .or(current.mirror_schedule)
+        .unwrap_or_default();
+    let schedule = if resulting_dir.is_none() && resulting_schedule != MirrorSchedule::Off {
         if body.mirror_dir == Some(None) && body.mirror_schedule.is_none() {
-            Some("off".to_string())
+            Some(MirrorSchedule::Off)
         } else {
             return Err(AppError::BadRequest(
                 "Choose a mirror folder before enabling a schedule".into(),
             ));
         }
     } else {
-        body.mirror_schedule.clone()
+        body.mirror_schedule
     };
     Ok(Some(MirrorChanges { dir, schedule }))
 }
@@ -217,33 +177,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn choice_errors_list_the_allowed_values() {
-        assert!(check_choice("theme", "dark", &["system", "light", "dark"]).is_ok());
-        let msg = |r: Result<(), AppError>| match r {
-            Err(AppError::BadRequest(m)) => m,
-            other => panic!("expected BadRequest, got {other:?}"),
-        };
-        assert_eq!(
-            msg(check_choice("startup_view", "x", &["overview", "last"])),
-            "startup_view must be \"overview\" or \"last\", got \"x\""
-        );
-        assert_eq!(
-            msg(check_choice("theme", "", &["system", "light", "dark"])),
-            "theme must be \"system\", \"light\", or \"dark\", got \"\""
-        );
-        assert_eq!(one_of(&["only"]), "\"only\"");
-    }
-
-    #[test]
     fn mirror_changes_apply_reports_a_changed_folder_and_drops_off() {
         let mut c = config::Config {
             mirror_dir: Some("/a".into()),
-            mirror_schedule: Some("daily".into()),
+            mirror_schedule: Some(MirrorSchedule::Daily),
             ..Default::default()
         };
         let same = MirrorChanges {
             dir: Some(Some("/a".into())),
-            schedule: Some("off".into()),
+            schedule: Some(MirrorSchedule::Off),
         };
         assert!(!same.apply(&mut c));
         assert_eq!(c.mirror_schedule, None);

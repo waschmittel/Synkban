@@ -24,6 +24,7 @@ cd electron && pnpm install && pnpm start   # desktop dev (needs the release bin
 After any change:
 1. **Backend:** `cd backend && cargo fmt && cargo clippy --all-targets -- -D warnings && cargo build` — fmt-clean, zero clippy/compiler warnings (CI `ci.yml` enforces fmt + clippy). `cargo test` (PDF goldens: `UPDATE_GOLDEN=1 cargo test --lib pdf` after an *intended* layout change, review the diff).
    Readable Mirror goldens (`tests/golden/mirror/`): `UPDATE_GOLDEN=1 cargo test --lib mirror` after an *intended* HTML change, review the diff.
+   Generated API types (`frontend/src/shared/generated/api.ts`): `UPDATE_GOLDEN=1 cargo test --lib ts_bindings` after changing a DTO in `models.rs`, review the diff, then run the frontend checks (ADR-0037).
 2. **Frontend:** `cd frontend && npx tsc --noEmit && npx vitest run && npx vite build`.
    Editor DOM goldens (`src/editor/__snapshots__/`, `editorSnapshots.test.ts`): `npx vitest run -u` after an *intended* DOM change, review the diff.
 3. **E2E:** `cd frontend && pnpm run test:e2e` (boots `backend/target/release/synkban` on :8091 with temp dirs; needs `pnpm exec playwright install chromium` once). Conventions and caveats: ADR-0018.
@@ -46,13 +47,13 @@ After any change:
 
 - **`store/`** is the only data I/O (ADR-0001): `paths.rs` (pure path helpers + the shared `check_*` validators, `is_valid_iso_date`), `io.rs` (JSON, atomic writes — `write_atomic`, also used by `drafts.rs` and `mirror/` —, file-op tracking, warnings), `boards.rs`, `labels.rs`, `lists.rs`, `cards.rs` (history), `card_index.rs` (`CardLocation`), `attachments.rs`, `gc.rs`, `mirror_snapshot.rs`, `walk.rs` (the only `read_dir` walker). `mod.rs` re-exports a flat API.
 - **Handlers** are thin: extract, call store, return JSON; mutating ones log action + file list.
-- `models.rs` all types/DTOs; `errors.rs` `AppError` (`NotFound`, `Io`, `TooLarge` 413, `BadRequest` 400, `Conflict` 409); `config.rs` settings file (ADR-0002); `drafts.rs` the crash draft of the open card in the config dir (ADR-0024; `SYNKBAN_DRAFTS=0` turns it off for shared e2e servers); `schema.rs` ProseMirror description validator driven by `frontend/src/editor/schema.json` (ADR-0015); `doc/` the typed, lenient read model of descriptions that both exporters render from (`Description::parse`, footnote numbering, link safety, Lua staleness; ADR-0036); `pdf.rs` + `pdf/` PDF/A export (ADR-0012: `layout.rs` flow engine, `card.rs` card sections, `blocks`/`code`/`table`/`alert`/`images`/`footnotes` per content kind, `wrap`/`text`/`fonts`/`style` text and metrics, `render.rs` krilla replay); `mirror/` Readable Mirror HTML exporter + Desktop scheduler + `mirror-state.json` (ADR-0035); static files via `include_dir!("$CARGO_MANIFEST_DIR/static")`.
+- `models.rs` all types/DTOs (API DTOs derive `ts_rs::TS` in tests, ADR-0037; `ts_bindings.rs` exports them); `errors.rs` `AppError` (`NotFound`, `Io`, `TooLarge` 413, `BadRequest` 400, `Conflict` 409); `config.rs` settings file (ADR-0002); `drafts.rs` the crash draft of the open card in the config dir (ADR-0024; `SYNKBAN_DRAFTS=0` turns it off for shared e2e servers); `schema.rs` ProseMirror description validator driven by `frontend/src/editor/schema.json` (ADR-0015); `doc/` the typed, lenient read model of descriptions that both exporters render from (`Description::parse`, footnote numbering, link safety, Lua staleness; ADR-0036); `pdf.rs` + `pdf/` PDF/A export (ADR-0012: `layout.rs` flow engine, `card.rs` card sections, `blocks`/`code`/`table`/`alert`/`images`/`footnotes` per content kind, `wrap`/`text`/`fonts`/`style` text and metrics, `render.rs` krilla replay); `mirror/` Readable Mirror HTML exporter + Desktop scheduler + `mirror-state.json` (ADR-0035); static files via `include_dir!("$CARGO_MANIFEST_DIR/static")`.
 - `lib.rs` exposes `run_server` (`DesktopMode(false)`) and `run_desktop_server` (`DesktopMode(true)`, token + random port, ADR-0003), both behind `guard.rs` (no CORS; Host/Origin check, ADR-0034); `main.rs` is a thin entry (including `synkban export <output-dir>`); `build.rs` is a no-op. `log_timestamp()` gives UTC `HH:MM:SS`.
 
 ### Frontend (`frontend/src/`)
 
 - **SolidJS, not React**: `createSignal`/`createResource`/`Show`/`For`; never `useState`/`useEffect`; don't destructure props; `createMemo` for derived values. Router `@solidjs/router` (`index.tsx`, `pages/`).
-- `shared/api.ts` is the only backend access (`ApiError`, `isNetworkError`, `isNotFoundError`, `serverUnreachable`, `onReconnect`, `reportActionError`; ADR-0026); `shared/types.ts` mirrors `models.rs` (keep in sync). All styles in `styles/app.css` (no modules/Tailwind/CSS-in-JS). The `src/` root keeps only entries (`index.tsx`, `App.tsx`, contexts); every module lives in one folder, its `*.test.ts` next to it:
+- `shared/api.ts` is the only backend access (`ApiError`, `isNetworkError`, `isNotFoundError`, `serverUnreachable`, `onReconnect`, `reportActionError`; ADR-0026); `shared/types.ts` re-exports the API types generated from `models.rs` (`shared/generated/api.ts`, never hand-edited) and holds only frontend-defined shapes (`Draft`; ADR-0037). All styles in `styles/app.css` (no modules/Tailwind/CSS-in-JS). The `src/` root keeps only entries (`index.tsx`, `App.tsx`, contexts); every module lives in one folder, its `*.test.ts` next to it:
   - `pages/` `Home`, `Board` (coordinator; Kanban or Notes mode, ADR-0022: `NotesView` reuses `List`/`Card` as master and `CardDetail variant="pane"` as detail).
   - `components/` leaf and section components (cards, lists, CardDetail sections, dialogs, drawers, `NetworkBanner`, `WarningBanner`).
   - `board/` `Board`'s `create…` primitives (`notesSelection`, `boardFilter`, `boardCycling`, `cardArchive`, `crashDraft`, `labelActions`, `boardShortcuts` keymap, `listDrag`) plus board-only logic: `focusRestoration` (ADR-0010), `boardView` (ADR-0021), `notesView` (ADR-0022), `quickAdd` (`#label`/`due:` tokens, ADR-0025), `listFocus` (ADR-0027), `positions`, `filter`.
@@ -105,6 +106,7 @@ After any change:
 | 0034 | No CORS; Host/Origin guard against cross-site and DNS rebinding (`guard.rs`, `ALLOWED_HOSTS`) |
 | 0035 | Readable mirror (`mirror/`, `synkban export`, Desktop scheduler & manifest safety) |
 | 0036 | Typed description read model (`doc/`): lenient parse at read, strict schema at write |
+| 0037 | API types generated from `models.rs` (`ts-rs`, `shared/generated/api.ts`, freshness golden) |
 
 ## Data model (summary)
 
@@ -125,8 +127,8 @@ data/boards/{board-id}/attachments/{card-id}/{att-id}[ _thumb | .json ]
 ## API Endpoints
 
 ```
-GET    /api/settings                          → SettingsResponse (startup_view, theme, last_board_id [self-healing: absent when the board no longer exists/is archived], data_dir, configured_data_dir, default_data_dir, mirror_dir [Desktop only], mirror_schedule [Desktop only], mirror_status [Desktop only])
-PUT    /api/settings  {startup_view?, theme?, last_board_id??, data_dir??, mirror_dir??, mirror_schedule?}  → SettingsResponse — writes ~/.config/synkban/synkban.toml; theme ∈ {system,light,dark} (validated, 400 otherwise); mirror_* rejected (400) in Web Mode, validated against data_dir/config_dir overlap (400) in Desktop Mode; double-Option fields (last_board_id/data_dir/mirror_dir): null clears/reverts, absent leaves unchanged. data_dir change needs a restart to take effect.
+GET    /api/settings                          → SettingsResponse (startup_view, theme, last_board_id [self-healing: null when the board no longer exists/is archived], data_dir, configured_data_dir, default_data_dir, mirror_dir [Desktop only], mirror_schedule [Desktop only], mirror_status [Desktop only])
+PUT    /api/settings  {startup_view?, theme?, last_board_id??, data_dir??, mirror_dir??, mirror_schedule?}  → SettingsResponse — writes ~/.config/synkban/synkban.toml; startup_view ∈ {overview,last}, theme ∈ {system,light,dark}, mirror_schedule ∈ {off,daily,weekly} (Rust enums, 400 otherwise; an unknown value in the toml reads as the default); mirror_* rejected (400) in Web Mode, validated against data_dir/config_dir overlap (400) in Desktop Mode; double-Option fields (last_board_id/data_dir/mirror_dir): null clears/reverts, absent leaves unchanged. data_dir change needs a restart to take effect.
 POST   /api/mirror/run                        → MirrorStatus (Desktop Mode only, else 400; runs configured Readable Mirror synchronously)
 GET    /api/changes                          → { mtime: u64 } (newest file mtime, for poll efficiency)
 GET    /api/warnings                          → { warnings: string[] } (data-integrity warnings: corrupt/unreadable files the walker skipped)
@@ -170,10 +172,10 @@ DELETE /api/cards/:cid/attachments/:att_id    → 204 (also strips inline refere
 ## Adding things
 
 - **Rust toolchain:** `rust-toolchain.toml` (repo root) pins the version plus `rustfmt`/`clippy`/`rust-analyzer`; rustup installs it on first use. Bump it together with the Dockerfile `rust:` tag. Run `cargo fmt` after editing `.rs` files; fix clippy findings rather than `#[allow]` (only with a reason).
-- **Backend endpoint:** types in `models.rs` → store function (re-export in `store/mod.rs`) → handler in `handlers/*.rs` → route in `main.rs` → `cargo fmt`/`clippy`/`build` (zero warnings) → integration test.
-- **Frontend page:** component in `pages/`, route in `index.tsx`, `shared/api.ts`/`shared/types.ts` as needed.
+- **Backend endpoint:** types in `models.rs` (derive `TS` in tests, list them in `ts_bindings.rs`, regenerate; ADR-0037) → store function (re-export in `store/mod.rs`) → handler in `handlers/*.rs` → route in `main.rs` → `cargo fmt`/`clippy`/`build` (zero warnings) → integration test.
+- **Frontend page:** component in `pages/`, route in `index.tsx`, `shared/api.ts` as needed (API types come from `models.rs`).
 - **Frontend component:** `components/`, styles in `app.css`, import in parent.
-- **Data model change:** `models.rs` → `shared/types.ts` → store read/write → `shared/api.ts`; document breaking changes; consider PDF/diff/filter (ADR-0012, 0005). Description schema changes go through `doc/` before the renderers (ADR-0036).
+- **Data model change:** `models.rs` (serde attributes decide the TS shape) → `UPDATE_GOLDEN=1 cargo test --lib ts_bindings` → store read/write → `shared/api.ts`; document breaking changes; consider PDF/diff/filter (ADR-0012, 0005). Description schema changes go through `doc/` before the renderers (ADR-0036).
 - **Shortcut:** ADR-0008 checklist (tooltip, help dialog, tooltips spec).
 
 ## Common pitfalls
