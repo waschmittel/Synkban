@@ -1,11 +1,15 @@
 //! Directory-tree walker for the `boards/` data tree. The single place that
-//! defines what counts as a valid entry at each level:
+//! defines what counts as a valid entry at each level (names: `names.rs`):
 //!
-//! - a *board* is a directory under `boards/` containing `board.json`
-//! - a *list* is a directory under `boards/{bid}/lists/` containing `list.json`
-//! - a *card* is a `*.json` file under a list's `cards/` dir (or under
-//!   `archived_cards/` for orphans)
+//! - a *board* is a directory `boards/{id}/` containing `board.json` with that `id`
+//! - a *list* is a directory `boards/{bid}/lists/{id}/` containing `list.json`
+//!   with that `id`
+//! - a *card* is a `{id}.json` file holding that `id` under a list's `cards/`
+//!   dir (or under `archived_cards/` for orphans)
 //!
+//! `{id}` is a valid id (`check_id`) that isn't a sync-conflict name, so
+//! conflict copies and other strays are never loaded (they'd show up as a
+//! second card with the same id); `health.rs` reports them (ADR-0040).
 //! Missing directories yield empty results, never errors — including ones
 //! (and files) a concurrent request deletes mid-walk (`read_dir_live`). Every other store
 //! module that needs to enumerate entities goes through these functions
@@ -18,31 +22,40 @@ use crate::errors::AppError;
 use crate::models::{Card, List};
 use crate::store::boards::BoardFile;
 use crate::store::cards::read_card;
-use crate::store::io::{is_dir_live, is_gone, read_dir_live, read_json};
+use crate::store::io::{is_dir_live, is_gone, read_dir_live, read_json, warn_skip};
+use crate::store::names::{is_entity_id, json_file_id};
 use crate::store::paths::*;
 
-/// IDs (= directory names) of all board directories that contain a `board.json`.
-pub(crate) fn board_ids(data_dir: &Path) -> Result<Vec<String>, AppError> {
+/// Names of the subdirectories of `dir` that are valid ids and contain `marker`.
+fn marked_dirs(dir: &Path, marker: &str) -> Result<Vec<String>, AppError> {
     let mut ids = Vec::new();
-    for entry in read_dir_live(&boards_dir(data_dir))? {
-        if is_dir_live(&entry)? && entry.path().join("board.json").exists() {
-            ids.push(entry.file_name().to_string_lossy().to_string());
+    for entry in read_dir_live(dir)? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_entity_id(&name) && is_dir_live(&entry)? && entry.path().join(marker).exists() {
+            ids.push(name);
         }
     }
     Ok(ids)
 }
 
+/// IDs (= directory names) of all board directories that contain a `board.json`.
+pub(crate) fn board_ids(data_dir: &Path) -> Result<Vec<String>, AppError> {
+    marked_dirs(&boards_dir(data_dir), "board.json")
+}
+
 /// All `board.json` records (archived and active alike). A board whose
 /// `board.json` cannot be parsed is skipped (with a warning) rather than
 /// failing the whole scan — one corrupt file must not hide every board.
+/// One whose `id` isn't its directory name is skipped too (unreachable by id).
 pub(crate) fn board_files(data_dir: &Path) -> Result<Vec<BoardFile>, AppError> {
     let mut boards = Vec::new();
     for id in board_ids(data_dir)? {
-        let path = board_dir(data_dir, &id).join("board.json");
-        match read_json(&path) {
-            Ok(bf) => boards.push(bf),
+        let path = board_json(data_dir, &id);
+        match read_json::<BoardFile>(&path) {
+            Ok(bf) if bf.id == id => boards.push(bf),
+            Ok(_) => {}
             Err(e) if is_gone(&e) => {}
-            Err(e) => crate::store::io::warn_skip(data_dir, &path, "board", &e),
+            Err(e) => warn_skip(data_dir, &path, "board", &e),
         }
     }
     Ok(boards)
@@ -51,26 +64,21 @@ pub(crate) fn board_files(data_dir: &Path) -> Result<Vec<BoardFile>, AppError> {
 /// IDs (= directory names) of all list directories of a board that contain a
 /// `list.json`.
 pub(crate) fn list_ids(data_dir: &Path, board_id: &str) -> Result<Vec<String>, AppError> {
-    let mut ids = Vec::new();
-    for entry in read_dir_live(&lists_dir(data_dir, board_id))? {
-        if is_dir_live(&entry)? && entry.path().join("list.json").exists() {
-            ids.push(entry.file_name().to_string_lossy().to_string());
-        }
-    }
-    Ok(ids)
+    marked_dirs(&lists_dir(data_dir, board_id), "list.json")
 }
 
 /// All `list.json` records of a board. A list whose `list.json` cannot be
 /// parsed is skipped (with a warning) so one corrupt list doesn't take the
-/// whole board down with it.
+/// whole board down with it; one whose `id` isn't its directory name too.
 pub(crate) fn lists(data_dir: &Path, board_id: &str) -> Result<Vec<List>, AppError> {
     let mut out = Vec::new();
     for id in list_ids(data_dir, board_id)? {
-        let path = list_dir(data_dir, board_id, &id).join("list.json");
-        match read_json(&path) {
-            Ok(list) => out.push(list),
+        let path = list_json(data_dir, board_id, &id);
+        match read_json::<List>(&path) {
+            Ok(list) if list.id == id => out.push(list),
+            Ok(_) => {}
             Err(e) if is_gone(&e) => {}
-            Err(e) => crate::store::io::warn_skip(data_dir, &path, "list", &e),
+            Err(e) => warn_skip(data_dir, &path, "list", &e),
         }
     }
     Ok(out)
@@ -86,66 +94,49 @@ pub(crate) fn orphaned_cards(data_dir: &Path, board_id: &str) -> Result<Vec<Card
     read_cards_in(data_dir, &archived_cards_dir(data_dir, board_id))
 }
 
-/// Paths of the card files (`*.json`) in a `cards/` or `archived_cards/` dir.
+/// Paths of the card files (`{id}.json`, `names::json_file_id`) in a
+/// `cards/` or `archived_cards/` dir.
 pub(crate) fn card_paths(dir: &Path) -> Result<Vec<PathBuf>, AppError> {
     Ok(read_dir_live(dir)?
         .into_iter()
+        .filter(|entry| json_file_id(&entry.file_name().to_string_lossy()).is_some())
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e == "json"))
         .collect())
 }
 
-/// Reads every `*.json` card in `dir`, skipping (with a warning) any single
-/// card file that fails to parse so the rest of the list still loads.
+/// The id a card file's name promises (`{id}.json`).
+pub(crate) fn card_file_id(path: &Path) -> Option<&str> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(json_file_id)
+}
+
+/// Reads every card file in `dir`, skipping (with a warning) any single
+/// card file that fails to parse so the rest of the list still loads, and
+/// any whose `id` isn't its file name (edits would go to `{id}.json`).
 /// Change history is dropped from the result: these cards feed API responses
 /// (history is served on demand) and are never written back from here.
 fn read_cards_in(data_dir: &Path, dir: &Path) -> Result<Vec<Card>, AppError> {
     let mut out = Vec::new();
     for path in card_paths(dir)? {
         match read_card(&path) {
-            Ok(mut card) => {
+            Ok(mut card) if card_file_id(&path) == Some(card.id.as_str()) => {
                 card.history = Vec::new();
                 out.push(card);
             }
+            Ok(_) => {}
             // Moved or deleted since listed: not corrupt.
             Err(e) if is_gone(&e) => {}
-            Err(e) => crate::store::io::warn_skip(data_dir, &path, "card", &e),
+            Err(e) => warn_skip(data_dir, &path, "card", &e),
         }
     }
     Ok(out)
 }
 
-/// Walks the entire `boards/` tree attempting to parse every board, list, and
-/// card, and returns a deduplicated list of warnings for any file that could
-/// not be read. Drives the `GET /api/warnings` health endpoint so the UI can
-/// surface silently-skipped (corrupt/partially-synced) files to the user.
-pub fn collect_warnings(data_dir: &Path) -> Vec<String> {
-    // Clear any warnings left over from earlier work on this thread so the
-    // health check reports only what this scan finds.
-    let _ = crate::store::io::drain_warnings();
-    let _ = board_files(data_dir);
-    if let Ok(board_ids) = board_ids(data_dir) {
-        for bid in &board_ids {
-            let _ = lists(data_dir, bid);
-            if let Ok(list_ids) = list_ids(data_dir, bid) {
-                for lid in &list_ids {
-                    let _ = cards(data_dir, bid, lid);
-                }
-            }
-            let _ = orphaned_cards(data_dir, bid);
-            scan_attachment_sidecars(data_dir, bid);
-        }
-    }
-    let mut warnings = crate::store::io::drain_warnings();
-    warnings.sort();
-    warnings.dedup();
-    warnings
-}
-
 /// Try-parse every attachment sidecar under a board, warning on any that fail.
 /// Sidecars are read lazily during card responses (`attachments::load_attachments`),
-/// so the health check walks them explicitly to surface a corrupt one even when
-/// no card is being rendered.
+/// so the mirror walks them explicitly to abort on a corrupt one even when
+/// no card references it.
 pub(crate) fn scan_attachment_sidecars(data_dir: &Path, board_id: &str) {
     let root = board_dir(data_dir, board_id).join("attachments");
     let Ok(card_dirs) = fs::read_dir(&root) else {
@@ -159,10 +150,10 @@ pub(crate) fn scan_attachment_sidecars(data_dir: &Path, board_id: &str) {
             continue;
         };
         for f in files.flatten() {
-            let path = f.path();
-            if path.extension().is_some_and(|e| e == "json") {
+            if json_file_id(&f.file_name().to_string_lossy()).is_some() {
+                let path = f.path();
                 if let Err(e) = read_json::<crate::models::Attachment>(&path) {
-                    crate::store::io::warn_skip(data_dir, &path, "attachment", &e);
+                    warn_skip(data_dir, &path, "attachment", &e);
                 }
             }
         }
@@ -225,8 +216,8 @@ mod tests {
                 list_boards_with_stats(&data, Some(&valid("2026-01-01"))).unwrap();
                 get_per_board_mtimes(&data).unwrap();
                 get_latest_mtime(&data).unwrap();
-                assert_eq!(collect_warnings(&data), Vec::<String>::new());
-                assert_eq!(drain_warnings(), Vec::<String>::new());
+                assert_eq!(crate::store::health::collect_warnings(&data), []);
+                assert_eq!(drain_warnings(), []);
                 scans += 1;
             }
         });
@@ -242,7 +233,21 @@ mod tests {
     fn card_paths_lists_only_json_and_tolerates_missing_dir() {
         let d = tmp();
         assert!(card_paths(&d.path().join("gone")).unwrap().is_empty());
-        for name in ["a.json", "b.json", "stray.tmp", "noext"] {
+        for name in [
+            "a.json",
+            "b.json",
+            "stray.tmp",
+            "noext",
+            "C.JSON",
+            "a.sync-conflict-20260101-120000-ABCDEFG.json",
+            "a (conflicted copy 2026-01-01).json",
+            "a_conflict-20260101-120000.json",
+            "a (1).json",
+            "a b.json",
+            ".a.json.0b7e6c5a-1d2f-4a3b-9c8d-7e6f5a4b3c2d.tmp",
+            "._a.json",
+            ".DS_Store",
+        ] {
             fs::write(d.path().join(name), b"{}").unwrap();
         }
         let mut names: Vec<_> = card_paths(d.path())
@@ -252,6 +257,74 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["a.json", "b.json"]);
+    }
+
+    /// A conflict copy holds the same id: loading it showed the card twice
+    /// (duplicate keys in the UI, edits going to `{id}.json` only).
+    #[test]
+    fn conflict_copies_and_misnamed_cards_are_not_loaded() {
+        let d = tmp();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
+        let dir = cards_dir(d.path(), &b.id, &l.id);
+        let original = fs::read(dir.join(format!("{}.json", c.id))).unwrap();
+        for copy in [
+            format!("{}.sync-conflict-20260101-120000-ABCDEFG.json", c.id),
+            format!("{} (conflicted copy 2026-01-01).json", c.id),
+            format!("{}_conflict-20260101-120000.json", c.id),
+            format!("{}-DESKTOP1.json", c.id), // OneDrive: a valid id, but not this card's
+            "other.json".into(),
+        ] {
+            fs::write(dir.join(copy), &original).unwrap();
+        }
+        let found = cards(d.path(), &b.id, &l.id).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, c.id);
+        assert!(drain_warnings_here().is_empty(), "not unreadable");
+    }
+
+    fn drain_warnings_here() -> Vec<crate::models::Warning> {
+        crate::store::io::drain_warnings()
+    }
+
+    #[test]
+    fn boards_and_lists_need_valid_dir_names_matching_their_id() {
+        let d = tmp();
+        let b = create_board(d.path(), &valid("B")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let copy = |from: &Path, to: &Path| {
+            fs::create_dir_all(to).unwrap();
+            for e in fs::read_dir(from).unwrap().flatten() {
+                if e.file_type().unwrap().is_file() {
+                    fs::copy(e.path(), to.join(e.file_name())).unwrap();
+                }
+            }
+        };
+        let bdir = board_dir(d.path(), &b.id);
+        copy(&bdir, &boards_dir(d.path()).join(format!("{} (1)", b.id)));
+        copy(&bdir, &boards_dir(d.path()).join("renamed"));
+        let ldir = list_dir(d.path(), &b.id, &l.id);
+        copy(
+            &ldir,
+            &lists_dir(d.path(), &b.id).join(format!("{} copy", l.id)),
+        );
+        copy(&ldir, &lists_dir(d.path(), &b.id).join("renamed"));
+
+        let mut ids = board_ids(d.path()).unwrap();
+        ids.sort();
+        let mut expected = vec![b.id.clone(), "renamed".to_string()];
+        expected.sort();
+        assert_eq!(
+            ids, expected,
+            "valid names are boards, conflict names aren't"
+        );
+        let files = board_files(d.path()).unwrap();
+        assert_eq!(files.len(), 1, "a board.json for another id is skipped");
+        assert_eq!(files[0].id, b.id);
+        let found = lists(d.path(), &b.id).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, l.id);
     }
 
     #[test]
@@ -314,50 +387,5 @@ mod tests {
         let found = cards(d.path(), &b.id, &l.id).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, good.id);
-    }
-
-    #[test]
-    fn collect_warnings_reports_corrupt_files_and_is_clean_otherwise() {
-        let d = tmp();
-        let b = create_board(d.path(), &valid("B")).unwrap();
-        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
-        create_card(d.path(), &l.id, &valid("C")).unwrap();
-        assert!(
-            collect_warnings(d.path()).is_empty(),
-            "healthy tree has no warnings"
-        );
-
-        fs::write(
-            cards_dir(d.path(), &b.id, &l.id).join("broken.json"),
-            b"nope",
-        )
-        .unwrap();
-        let warnings = collect_warnings(d.path());
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("broken.json"));
-        assert!(warnings[0].contains("card"));
-        // Re-running does not accumulate duplicates across calls.
-        assert_eq!(collect_warnings(d.path()).len(), 1);
-    }
-
-    #[test]
-    fn collect_warnings_includes_corrupt_attachment_sidecar() {
-        use crate::store::attachments::create_attachment;
-        use crate::store::paths::attachment_dir;
-        let d = tmp();
-        let b = create_board(d.path(), &valid("B")).unwrap();
-        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
-        let c = create_card(d.path(), &l.id, &valid("C")).unwrap();
-        create_attachment(d.path(), &c.id, "ok.txt", "text/plain", b"hi").unwrap();
-        assert!(collect_warnings(d.path()).is_empty());
-
-        fs::write(
-            attachment_dir(d.path(), &b.id, &c.id).join("broken.json"),
-            b"x",
-        )
-        .unwrap();
-        let warnings = collect_warnings(d.path());
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("attachment"));
     }
 }

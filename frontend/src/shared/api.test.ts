@@ -138,10 +138,17 @@ describe("board operations", () => {
   });
 
   it("getWarnings calls correct endpoint", async () => {
-    const fn = mockFetch({ json: () => Promise.resolve({ warnings: ["bad card"] }) });
+    const warnings = [{ kind: "conflict", path: "boards/b/board (1).json", message: "m" }];
+    const fn = mockFetch({ json: () => Promise.resolve({ warnings }) });
     const result = await api.getWarnings();
-    expect(result).toEqual({ warnings: ["bad card"] });
+    expect(result).toEqual({ warnings });
     expect(fn).toHaveBeenCalledWith("/api/warnings", expect.anything());
+  });
+
+  it("cleanup posts to the cleanup endpoint", async () => {
+    const fn = mockFetch({ json: () => Promise.resolve({ removed: 3 }) });
+    expect(await api.cleanup()).toEqual({ removed: 3 });
+    expect(fn).toHaveBeenCalledWith("/api/cleanup", expect.objectContaining({ method: "POST" }));
   });
 
   it("getArchivedCards uses board-scoped path", async () => {

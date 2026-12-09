@@ -1,7 +1,7 @@
 import { createSignal, createEffect, For, Show, onMount, onCleanup } from "solid-js";
 import { useParams, useNavigate } from "@solidjs/router";
 import { api, clearActionError, reportActionError } from "../shared/api";
-import type { Card as CardType, ChecklistItem } from "../shared/types";
+import type { Card as CardType, ChecklistItem, Warning } from "../shared/types";
 import List from "../components/List";
 import AddForm from "../components/AddForm";
 import CardDetail, { type CardDetailControl } from "../components/CardDetail";
@@ -76,7 +76,7 @@ export default function BoardPage() {
 
   const [selectedCard, setSelectedCard] = createSignal<CardType | null>(null);
   let cardModal: CardDetailControl | undefined;
-  const [warnings, setWarnings] = createSignal<string[]>([]);
+  const [warnings, setWarnings] = createSignal<Warning[]>([]);
   const refreshWarnings = () =>
     api.getWarnings().then((r) => setWarnings(r.warnings)).catch(() => {});
   const [showHelp, setShowHelp] = createSignal(false);
@@ -467,7 +467,14 @@ export default function BoardPage() {
     <BoardStoreProvider value={store}>
     <div ref={pageEl} class="board-page" tabindex="-1" onClick={onBackgroundClick}>
       <NetworkBanner onRetry={retryBoard} suppressWhen={!!board.error} />
-      <WarningBanner warnings={warnings()} />
+      <WarningBanner
+        warnings={warnings()}
+        onCleaned={() => {
+          refreshWarnings();
+          // Removed sidecars take their attachments off cards.
+          void focus.keep(reload);
+        }}
+      />
       <Show when={!board.error} fallback={<BoardLoadError error={board.error} onRetry={retryBoard} />}>
       <Show when={board()} fallback={<div class="loading">Loading...</div>}>
         {(b) => (

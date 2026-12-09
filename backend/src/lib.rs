@@ -111,6 +111,7 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
         "/api/warnings",
         web::get().to(handlers::boards::get_warnings),
     )
+    .route("/api/cleanup", web::post().to(handlers::boards::cleanup))
     .route(
         "/api/settings",
         web::get().to(handlers::settings::get_settings),
@@ -281,15 +282,15 @@ async fn serve_embedded(req: HttpRequest) -> HttpResponse {
     }
 }
 
-/// Run the attachment storage reconcile/GC sweep and log its result. Best-effort:
-/// a failure is logged but never blocks startup.
+/// Run the startup reconcile (legacy attachment migration + garbage, ADR-0004)
+/// and log its result. Best-effort: a failure is logged but never blocks startup.
 fn reconcile_attachments(data_dir: &std::path::Path) {
     match store::gc::reconcile(data_dir) {
         Ok(actions) => {
             let ops = store::drain_file_ops(data_dir);
             if !ops.is_empty() {
                 println!(
-                    "[{}] RECONCILE attachments ({} action(s))\n{}",
+                    "[{}] RECONCILE data ({} action(s))\n{}",
                     log_timestamp(),
                     actions,
                     ops.join("\n")

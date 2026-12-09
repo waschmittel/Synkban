@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 import type {
-  Attachment, Board, BoardDetail, Card, CardHistory, ChangeCheck, CopyAttachment, CreateBoard, CreateCard, CreateLabel,
+  Attachment, Board, BoardDetail, Card, CardHistory, ChangeCheck, CleanupResult, CopyAttachment, CreateBoard, CreateCard, CreateLabel,
   CreateList, Draft, Label, List, MirrorStatus, ReorderBoards, ReorderLabels, Settings, UpdateBoard, UpdateCard,
   UpdateLabel, UpdateList, UpdateSettingsPayload, WarningList,
 } from "./types";
@@ -173,6 +173,9 @@ export const api = {
   runMirror: () => request<MirrorStatus>("/mirror/run", { method: "POST" }),
 
   getWarnings: () => request<WarningList>("/warnings"),
+
+  /// Deletes the `leftover` warnings' files (ADR-0040).
+  cleanup: () => request<CleanupResult>("/cleanup", { method: "POST" }),
 
   /// With stats; `today` (local `YYYY-MM-DD`) defines "overdue".
   listBoards: (today?: string) => request<Board[]>(today ? `/boards?today=${today}` : "/boards"),

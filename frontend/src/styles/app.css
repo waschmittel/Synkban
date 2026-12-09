@@ -2163,6 +2163,34 @@ html.theme-dark .list-collapse:hover {
   min-width: 0;
 }
 
+.warning-banner-group + .warning-banner-group {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 159, 26, 0.3);
+}
+
+.warning-banner-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.warning-banner-action {
+  background: rgba(255, 159, 26, 0.16);
+  border: 1px solid rgba(255, 159, 26, 0.45);
+  color: #5c3c00;
+}
+
+.warning-banner-action:hover:not(:disabled) {
+  background: rgba(255, 159, 26, 0.26);
+}
+
+.warning-banner-action:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
 .warning-banner-list {
   margin: 6px 0 0;
   padding-left: 18px;
@@ -2171,6 +2199,33 @@ html.theme-dark .list-collapse:hover {
 
 .warning-banner-list li {
   word-break: break-word;
+}
+
+.warning-banner-list li + li {
+  margin-top: 4px;
+}
+
+.warning-banner-path {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.warning-banner-more {
+  margin-top: 4px;
+  padding: 2px 4px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.warning-banner-more:hover {
+  background: rgba(0, 0, 0, 0.06);
 }
 
 .warning-banner-close {
@@ -6356,6 +6411,20 @@ html.theme-dark .warning-banner {
 
 html.theme-dark .warning-banner-close {
   color: #f0d9a8;
+}
+
+html.theme-dark .warning-banner-action {
+  background: rgba(255, 159, 26, 0.2);
+  border-color: rgba(255, 159, 26, 0.45);
+  color: #f0d9a8;
+}
+
+html.theme-dark .warning-banner-action:hover:not(:disabled) {
+  background: rgba(255, 159, 26, 0.3);
+}
+
+html.theme-dark .warning-banner-more:hover {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 html.theme-dark .warning-banner-close:hover {

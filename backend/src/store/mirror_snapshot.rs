@@ -13,7 +13,8 @@ use crate::store::{attachments, io, walk};
 pub struct MirrorSnapshot {
     pub active_boards: Vec<MirrorBoard>,
     pub archived_boards: Vec<MirrorBoard>,
-    pub warnings: Vec<String>,
+    /// Unreadable files the walk skipped (the mirror aborts on any).
+    pub warnings: Vec<crate::models::Warning>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,8 +88,7 @@ pub fn snapshot_for_mirror(data_dir: &Path) -> Result<MirrorSnapshot, AppError> 
     });
 
     let mut warnings = io::drain_warnings();
-    warnings.sort();
-    warnings.dedup();
+    warnings.sort_by(|a, b| a.path.cmp(&b.path));
 
     Ok(MirrorSnapshot {
         active_boards,

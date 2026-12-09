@@ -214,12 +214,46 @@ pub struct ChangeCheck {
     pub boards: std::collections::HashMap<String, u64>,
 }
 
+/// What a data-tree warning is about (ADR-0040).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum WarningKind {
+    /// A JSON file that doesn't parse; its entity is skipped.
+    Unreadable,
+    /// Data on disk the app doesn't show (missing marker file, id mismatch,
+    /// the same card in two places).
+    Hidden,
+    /// A sync-conflict or duplicate copy (Syncthing, Dropbox, …).
+    Conflict,
+    /// Garbage cleanup would delete (`POST /api/cleanup`).
+    Leftover,
+    /// Anything else the layout doesn't define.
+    Unexpected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Warning {
+    pub kind: WarningKind,
+    /// Relative to the data dir, `/`-separated on every OS; directories end in `/`.
+    pub path: String,
+    /// What it is and what to do.
+    pub message: String,
+}
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct WarningList {
-    /// Human-readable data-integrity warnings (e.g. corrupt files the walker
-    /// skipped). Empty when everything parsed cleanly.
-    pub warnings: Vec<String>,
+    /// Sorted by kind, then path. Empty when the data tree is clean.
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CleanupResult {
+    /// Files and directories deleted.
+    pub removed: usize,
 }
 
 #[derive(Debug, Deserialize)]

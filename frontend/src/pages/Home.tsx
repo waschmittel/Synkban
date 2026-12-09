@@ -9,7 +9,7 @@ import {
 } from "../shared/api";
 import { toIso } from "../card/dueDate";
 import { timeAgo } from "../shared/timeAgo";
-import type { Board } from "../shared/types";
+import type { Board, Warning } from "../shared/types";
 import ShortcutHelp from "../components/ShortcutHelp";
 import ArchivePanel from "../components/ArchivePanel";
 import NetworkBanner from "../components/NetworkBanner";
@@ -54,7 +54,7 @@ export default function Home() {
   const [archiveError, setArchiveError] = createSignal<string | null>(null);
   const [showHelp, setShowHelp] = createSignal(false);
   const [showArchive, setShowArchive] = createSignal(false);
-  const [warnings, setWarnings] = createSignal<string[]>([]);
+  const [warnings, setWarnings] = createSignal<Warning[]>([]);
   const refreshWarnings = () =>
     api.getWarnings().then((r) => setWarnings(r.warnings)).catch(() => {});
   const refreshArchived = () =>
@@ -373,7 +373,7 @@ export default function Home() {
   return (
     <div class="home">
       <NetworkBanner onRetry={retryHome} suppressWhen={!!boards.error} />
-      <WarningBanner warnings={warnings()} />
+      <WarningBanner warnings={warnings()} onCleaned={refreshWarnings} />
       <div class="home-header">
         <h2>Your Boards</h2>
         <button

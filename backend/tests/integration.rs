@@ -294,6 +294,33 @@ async fn delete_unarchived_card_returns_400() {
 }
 
 #[actix_web::test]
+async fn delete_list_with_conflict_copy_returns_409_and_keeps_everything() {
+    let dir = TempDir::new().unwrap();
+    let app = test::init_service(make_app!(dir.path())).await;
+    let (bid, lid, cid) = seed_board_list_card!(app);
+    let cards = dir.path().join(format!("boards/{bid}/lists/{lid}/cards"));
+    let copy = cards.join(format!("{cid}.sync-conflict-20260101-120000-ABCDEFG.json"));
+    std::fs::copy(cards.join(format!("{cid}.json")), &copy).unwrap();
+
+    let req = test::TestRequest::delete()
+        .uri(&format!("/api/lists/{lid}"))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body = read_json_body(test::read_body(resp).await);
+    assert!(
+        body["error"].as_str().unwrap().contains("sync-conflict"),
+        "{body}"
+    );
+    assert!(copy.exists());
+    let req = test::TestRequest::get()
+        .uri(&format!("/api/boards/{bid}"))
+        .to_request();
+    let board = read_json_body(test::read_body(test::call_service(&app, req).await).await);
+    assert_eq!(board["lists"][0]["cards"][0]["id"], cid.as_str());
+}
+
+#[actix_web::test]
 async fn get_missing_board_returns_404() {
     let dir = TempDir::new().unwrap();
     let dir_path = dir.path().to_path_buf();
@@ -1973,4 +2000,192 @@ async fn cli_export_writes_mirror_and_rejects_overlap() {
     assert!(mirror.join("index.html").exists());
     assert!(mirror.join("style.css").exists());
     assert!(mirror.join("README.md").exists());
+}
+
+// -- data-tree warnings and cleanup (ADR-0040) --
+
+const UUID: &str = "0b7e6c5a-1d2f-4a3b-9c8d-7e6f5a4b3c2d";
+
+/// Writes `bytes` at `path`, backdated past the 5-minute GC grace when `old`.
+fn plant(path: &Path, bytes: &[u8], old: bool) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
+    if old {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+}
+
+macro_rules! get_value {
+    ($app:expr, $uri:expr) => {{
+        let resp = test::call_service(&$app, test::TestRequest::get().uri($uri).to_request()).await;
+        assert_eq!(resp.status(), StatusCode::OK, "GET {}", $uri);
+        read_json_body(test::read_body(resp).await)
+    }};
+}
+
+#[actix_web::test]
+async fn warnings_and_cleanup_on_a_clean_tree() {
+    let dir = TempDir::new().unwrap();
+    let app = test::init_service(make_app!(dir.path())).await;
+    assert_eq!(get_value!(app, "/api/warnings"), json!({ "warnings": [] }));
+    seed_board_list_card!(app);
+    assert_eq!(get_value!(app, "/api/warnings"), json!({ "warnings": [] }));
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post().uri("/api/cleanup").to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        read_json_body(test::read_body(resp).await),
+        json!({ "removed": 0 })
+    );
+}
+
+#[actix_web::test]
+async fn warnings_are_typed_and_conflict_copies_are_not_cards() {
+    let dir = TempDir::new().unwrap();
+    let app = test::init_service(make_app!(dir.path())).await;
+    let (bid, lid, cid) = seed_board_list_card!(app);
+    let board = dir.path().join("boards").join(&bid);
+    let cards = board.join("lists").join(&lid).join("cards");
+    let card_json = std::fs::read(cards.join(format!("{cid}.json"))).unwrap();
+    let conflict = format!("{cid}.sync-conflict-20260101-120000-ABCDEFG.json");
+    plant(&cards.join(&conflict), &card_json, false);
+    plant(&cards.join(format!("{UUID}.json")), b"{ broken", false);
+    plant(&board.join(format!(".board.json.{UUID}.tmp")), b"{}", true);
+    plant(&board.join(format!(".list.json.{UUID}.tmp")), b"{}", false);
+    plant(&board.join("notes.txt"), b"x", true);
+    plant(&board.join(".DS_Store"), b"x", true);
+
+    let body = get_value!(app, "/api/warnings");
+    let warnings = body["warnings"].as_array().unwrap();
+    let got: Vec<(&str, String)> = warnings
+        .iter()
+        .map(|w| {
+            (
+                w["kind"].as_str().unwrap(),
+                w["path"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let rel = |p: &str| format!("boards/{bid}/{p}");
+    assert_eq!(
+        got,
+        [
+            ("unreadable", rel(&format!("lists/{lid}/cards/{UUID}.json"))),
+            ("conflict", rel(&format!("lists/{lid}/cards/{conflict}"))),
+            ("leftover", rel(&format!(".board.json.{UUID}.tmp"))),
+            ("unexpected", rel("notes.txt")),
+        ]
+    );
+    for w in warnings {
+        assert_eq!(w.as_object().unwrap().len(), 3, "kind, path, message: {w}");
+        assert!(!w["message"].as_str().unwrap().is_empty());
+    }
+    assert!(warnings[1]["message"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("Sync conflict copy of {cid}.json")));
+
+    // The copy holds the same id but isn't a second card.
+    let detail = get_value!(app, &format!("/api/boards/{bid}"));
+    let ids: Vec<&str> = detail["lists"][0]["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [cid.as_str()]);
+    // Edits go to the card's own file and leave the copy alone.
+    let req = test::TestRequest::put()
+        .uri(&format!("/api/cards/{cid}"))
+        .set_json(json!({ "title": "Edited" }))
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), StatusCode::OK);
+    assert_eq!(std::fs::read(cards.join(&conflict)).unwrap(), card_json);
+}
+
+#[actix_web::test]
+async fn cleanup_removes_only_leftovers_past_grace() {
+    let dir = TempDir::new().unwrap();
+    let app = test::init_service(make_app!(dir.path())).await;
+    let (bid, lid, cid) = seed_board_list_card!(app);
+    let board = dir.path().join("boards").join(&bid);
+    let gone = board.join("attachments").join("deleted-card");
+    plant(&gone.join(UUID), b"bin", true);
+    plant(&gone.join(format!("{UUID}.json")), b"{}", true);
+    let live = board.join("attachments").join(&cid);
+    plant(&live.join(UUID), b"bin without sidecar", true);
+    let old_tmp = board.join(format!("lists/{lid}/.list.json.{UUID}.tmp"));
+    plant(&old_tmp, b"{}", true);
+    let young_tmp = board.join(format!(".board.json.{UUID}.tmp"));
+    plant(&young_tmp, b"{}", false);
+    let conflict = board.join(format!(
+        "lists/{lid}/cards/{cid} (conflicted copy 2026-01-01).json"
+    ));
+    plant(&conflict, b"{}", true);
+    let hidden = board.join("lists/lost-list/cards/x.json");
+    plant(&hidden, b"{}", true);
+    let stray = gone.join("keep me.txt");
+    plant(&stray, b"x", true);
+
+    let kinds = |body: Value| -> Vec<String> {
+        body["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| {
+                format!(
+                    "{} {}",
+                    w["kind"].as_str().unwrap(),
+                    w["path"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    let before = kinds(get_value!(app, "/api/warnings"));
+    assert_eq!(
+        before.iter().filter(|w| w.starts_with("leftover ")).count(),
+        4,
+        "{before:?}"
+    );
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post().uri("/api/cleanup").to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        read_json_body(test::read_body(resp).await),
+        json!({ "removed": 4 })
+    );
+    assert!(!gone.join(UUID).exists() && !gone.join(format!("{UUID}.json")).exists());
+    assert!(!live.exists() && !old_tmp.exists());
+    for kept in [&young_tmp, &conflict, &hidden, &stray] {
+        assert!(kept.exists(), "{}", kept.display());
+    }
+    let after = kinds(get_value!(app, "/api/warnings"));
+    assert!(
+        after.iter().all(|w| !w.starts_with("leftover ")),
+        "{after:?}"
+    );
+    assert_eq!(after.len(), 3, "conflict, hidden list, stray: {after:?}");
+
+    let again = test::call_service(
+        &app,
+        test::TestRequest::post().uri("/api/cleanup").to_request(),
+    )
+    .await;
+    assert_eq!(
+        read_json_body(test::read_body(again).await),
+        json!({ "removed": 0 })
+    );
 }

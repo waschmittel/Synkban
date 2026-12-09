@@ -16,6 +16,14 @@ pub async fn get_warnings(data_dir: web::Data<PathBuf>) -> Result<HttpResponse, 
     Ok(HttpResponse::Ok().json(WarningList { warnings }))
 }
 
+/// Deletes the `leftover` entries of `GET /api/warnings` (ADR-0040).
+pub async fn cleanup(data_dir: web::Data<PathBuf>) -> Result<HttpResponse, AppError> {
+    let removed = store::audit_op(&data_dir, store::cleanup, |n| {
+        format!("CLEANUP leftovers ({n} removed)")
+    })?;
+    Ok(HttpResponse::Ok().json(CleanupResult { removed }))
+}
+
 pub async fn list_boards(
     data_dir: web::Data<PathBuf>,
     query: web::Query<BoardsQuery>,

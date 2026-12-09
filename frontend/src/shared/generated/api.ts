@@ -79,12 +79,32 @@ export type ChangeCheck = { mtime: number,
  */
 boards: { [key in string]: number }, };
 
+/**
+ * What a data-tree warning is about (ADR-0040).
+ */
+export type WarningKind = "unreadable" | "hidden" | "conflict" | "leftover" | "unexpected";
+
+export type Warning = { kind: WarningKind,
+/**
+ * Relative to the data dir, `/`-separated on every OS; directories end in `/`.
+ */
+path: string,
+/**
+ * What it is and what to do.
+ */
+message: string, };
+
 export type WarningList = {
 /**
- * Human-readable data-integrity warnings (e.g. corrupt files the walker
- * skipped). Empty when everything parsed cleanly.
+ * Sorted by kind, then path. Empty when the data tree is clean.
  */
-warnings: Array<string>, };
+warnings: Array<Warning>, };
+
+export type CleanupResult = {
+/**
+ * Files and directories deleted.
+ */
+removed: number, };
 
 export type MirrorStatus = { running: boolean, last_succeeded_at?: number, last_attempt_at?: number, last_error?: string, cards_mirrored?: number, };
 

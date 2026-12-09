@@ -6,43 +6,63 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::errors::AppError;
+use crate::models::{Warning, WarningKind};
 use crate::store::paths::boards_dir;
 
 thread_local! {
     static FILE_OPS: RefCell<Vec<(&'static str, PathBuf)>> = const { RefCell::new(Vec::new()) };
-    static WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static WARNINGS: RefCell<Vec<Warning>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn track(op: &'static str, path: &Path) {
     FILE_OPS.with(|ops| ops.borrow_mut().push((op, path.to_path_buf())));
 }
 
-/// Record a non-fatal data-integrity warning (e.g. a corrupt file the walker
-/// skipped) for the current request. Surfaced to the UI via `collect_warnings`.
-pub(crate) fn warn(message: String) {
-    WARNINGS.with(|w| w.borrow_mut().push(message));
-}
-
-/// Drain accumulated warnings for the current thread.
-pub(crate) fn drain_warnings() -> Vec<String> {
+/// Drain the unreadable-file warnings walkers recorded on this thread
+/// (`warn_skip`). The Readable Mirror aborts on them; `GET /api/warnings`
+/// runs its own scan (`health.rs`).
+pub(crate) fn drain_warnings() -> Vec<Warning> {
     WARNINGS.with(|w| w.borrow_mut().drain(..).collect())
 }
 
-/// Record a "skipped a corrupt file" warning with a path relative to the data
-/// dir and concrete remediation steps. Skipped entities stay on disk; only the
-/// UI hides them until the file is repaired. Shared by every walker/scan that
-/// tolerates a single unreadable file instead of failing the whole operation.
-pub(crate) fn warn_skip(data_dir: &Path, path: &Path, kind: &str, err: &AppError) {
+/// `path` relative to the data dir, `/`-separated on every OS.
+pub(crate) fn rel_path(data_dir: &Path, path: &Path) -> String {
     let rel = path.strip_prefix(data_dir).unwrap_or(path);
-    warn(format!(
-        "Skipped an unreadable {kind} file ({}): {err}. \
-         The file is likely corrupted or only partially synced. \
-         To fix: restore it from a backup or your sync source (Syncthing/git/rsync), \
-         confirm it contains valid JSON, or delete the file to dismiss this warning \
-         (deleting discards that {kind}'s data). The data is still on disk and is only \
-         hidden until the file is readable.",
-        rel.display()
-    ));
+    rel.components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The warning for a JSON file that doesn't parse. Skipped entities stay on
+/// disk; only the UI hides them until the file is repaired.
+pub(crate) fn unreadable(data_dir: &Path, path: &Path, what: &str, err: &AppError) -> Warning {
+    let err = match err {
+        AppError::Io(e) => e.to_string(),
+        other => other.to_string(),
+    };
+    Warning {
+        kind: WarningKind::Unreadable,
+        path: rel_path(data_dir, path),
+        message: format!(
+            "Could not read this {what} file ({err}), so the {what} is not shown. \
+             Restore it from a backup or your sync source, or delete it to discard the {what}."
+        ),
+    }
+}
+
+/// Record that a walker skipped an unreadable file (`unreadable`). Shared by
+/// every walker/scan that tolerates a single unreadable file instead of
+/// failing the whole operation. Deduplicated: the list lives per worker
+/// thread and is only drained by the mirror.
+pub(crate) fn warn_skip(data_dir: &Path, path: &Path, what: &str, err: &AppError) {
+    let w = unreadable(data_dir, path, what, err);
+    WARNINGS.with(|ws| {
+        let mut ws = ws.borrow_mut();
+        if !ws.contains(&w) {
+            ws.push(w);
+        }
+    });
 }
 
 pub fn drain_file_ops(data_dir: &Path) -> Vec<String> {

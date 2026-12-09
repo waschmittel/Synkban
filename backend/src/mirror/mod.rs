@@ -374,9 +374,10 @@ pub fn export_to_dir(data_dir: &Path, mirror_dir: &Path) -> Result<MirrorStats, 
     let mirror_canon = validate_mirror_dir(mirror_dir, data_dir, &config::config_dir())?;
 
     let snapshot = store::snapshot_for_mirror(data_dir)?;
-    if let Some(first_warning) = snapshot.warnings.first() {
+    if let Some(w) = snapshot.warnings.first() {
         return Err(AppError::invalid_data(format!(
-            "Mirror aborted because the data folder has unreadable files: {first_warning}"
+            "Mirror aborted because the data folder has unreadable files: {}: {}",
+            w.path, w.message
         )));
     }
 

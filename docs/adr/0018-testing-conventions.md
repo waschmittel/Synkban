@@ -10,6 +10,7 @@ Behaviour is verified through the real surfaces. Playwright specs in `frontend/e
 - **`ControlOrMeta+…`**, never `Control+…` (ADR-0008).
 - **Settings specs use a dedicated server on :8092** — settings are global server state and would race parallel specs' `goto("/")`.
 - **The drafts spec uses a dedicated server on :8093** (serial); the shared servers run with `SYNKBAN_DRAFTS=0` — the crash draft is one per machine and redirects app start (ADR-0024).
+- **The warnings spec uses a dedicated server on :8094** (serial): warnings cover the whole data tree, so its planted files would put a banner on every shared-server page. It finds the data dir via `GET /api/settings` (`data_dir`), backdates files past the GC grace with `utimesSync`, and removes what it planted after each test.
 - ProseMirror picks up selection changes asynchronously (`selectionchange`): after click/Shift+arrow, wait a tick before pressing a key that depends on it (`settle()`/`clickCell` helpers).
 - The suite shares one server, so use fresh boards per test and assert on unique `data-board-id`s rather than generic titles; re-running the whole suite repeatedly (`--repeat-each`) on one server accumulates boards and can slow `GET /api/boards` or break title-only home-page locators.
 - **Never assume async browser work or network mutations settle in one tick:**

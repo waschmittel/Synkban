@@ -14,6 +14,9 @@ export const SETTINGS_PORT = 8092;
 // (a test ending with unsaved edits would redirect another's start), the
 // drafts spec gets its own, run serially.
 export const DRAFTS_PORT = 8093;
+// Warnings are about the whole data tree: the warnings spec plants files that
+// would put a banner on every page of a shared server.
+export const WARNINGS_PORT = 8094;
 
 const binary = join(
   "..",
@@ -53,6 +56,12 @@ export default defineConfig({
       command: binary,
       url: `http://127.0.0.1:${DRAFTS_PORT}/api/boards`,
       env: { PORT: String(DRAFTS_PORT), ...serverEnv() },
+      reuseExistingServer: false,
+    },
+    {
+      command: binary,
+      url: `http://127.0.0.1:${WARNINGS_PORT}/api/boards`,
+      env: { PORT: String(WARNINGS_PORT), SYNKBAN_DRAFTS: "0", ...serverEnv() },
       reuseExistingServer: false,
     },
   ],

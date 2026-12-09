@@ -45,7 +45,7 @@ After any change:
 
 ### Backend (`backend/src/`)
 
-- **`store/`** is the only data I/O (ADR-0001): `paths.rs` (pure path helpers + `check_id`), `io.rs` (JSON, atomic writes — `write_atomic`, also used by `drafts.rs` and `mirror/` —, file-op tracking, warnings), `boards.rs`, `labels.rs`, `lists.rs`, `cards.rs` (history), `card_index.rs` (`CardLocation`), `attachments.rs`, `gc.rs`, `mirror_snapshot.rs`, `walk.rs` (the only enumerator of boards/lists/card files — what counts as one; other `read_dir`s walk attachment dirs or mtimes). `mod.rs` re-exports a flat API.
+- **`store/`** is the only data I/O (ADR-0001): `paths.rs` (pure path helpers + `check_id`), `io.rs` (JSON, atomic writes — `write_atomic`, also used by `drafts.rs` and `mirror/` —, file-op tracking, warnings), `boards.rs`, `labels.rs`, `lists.rs`, `cards.rs` (history), `card_index.rs` (`CardLocation`), `attachments.rs`, `gc.rs` (garbage plan: startup reconcile, `POST /api/cleanup`, `leftover` warnings), `health.rs` (the `GET /api/warnings` scan), `names.rs` (pure entry-name rules: ids, conflict copies, noise, our temp files), `mirror_snapshot.rs`, `walk.rs` (the only enumerator of boards/lists/card files — what counts as one; other `read_dir`s walk attachment dirs, mtimes or the health/garbage scans). `mod.rs` re-exports a flat API.
 - **Handlers** are thin: extract, call store, return JSON; mutating ones log action + file list. No field checks in handlers or store: request fields with a rule are `fields.rs` types (`BoardTitle`, `HexColor`, `DueDate`, `Position`, `Checklist`, …) parsed at extraction, store functions take them (ADR-0038).
 - `models.rs` all types/DTOs (API DTOs derive `ts_rs::TS` in tests, ADR-0037; `ts_bindings.rs` exports them); `errors.rs` `AppError` (`NotFound`, `Io`, `TooLarge` 413, `BadRequest` 400, `Conflict` 409; `from_json_payload`/`from_query_payload` turn extraction errors into the rule's bare message); `config.rs` settings file (ADR-0002); `drafts.rs` the crash draft of the open card in the config dir (ADR-0024; `SYNKBAN_DRAFTS=0` turns it off for shared e2e servers); `schema.rs` ProseMirror description validator driven by `frontend/src/editor/schema.json` (ADR-0015); `doc/` the typed, lenient read model of descriptions that both exporters render from (`Description::parse`, footnote numbering, link safety, Lua staleness; ADR-0036); `pdf.rs` + `pdf/` PDF/A export (ADR-0012: `layout.rs` flow engine, `card.rs` card sections, `blocks`/`code`/`table`/`alert`/`images`/`footnotes` per content kind, `wrap`/`text`/`fonts`/`style` text and metrics, `render.rs` krilla replay); `mirror/` Readable Mirror HTML exporter + Desktop scheduler + `mirror-state.json` (ADR-0035); static files via `include_dir!("$CARGO_MANIFEST_DIR/static")`.
 - `lib.rs` exposes `run_server` (`DesktopMode(false)`) and `run_desktop_server` (`DesktopMode(true)`, token + random port, ADR-0003), both behind `guard.rs` (no CORS; Host/Origin check, ADR-0034); `main.rs` is a thin entry (including `synkban export <output-dir>`); `build.rs` is a no-op. `log_timestamp()` gives UTC `HH:MM:SS`.
@@ -109,6 +109,7 @@ After any change:
 | 0037 | API types generated from `models.rs` (`ts-rs`, `shared/generated/api.ts`, freshness golden) |
 | 0038 | Request fields parsed into validated types (`fields.rs`); persisted models stay lenient; first broken field in body order wins |
 | 0039 | The open board is a store updated in place (`boardStore.ts`, `storeResource.ts`): writes apply responses, reloads reconcile |
+| 0040 | Data-tree warnings (`health.rs`, `names.rs`): typed kinds, conflict copies never loaded, noise ignored, leftovers cleaned up on request |
 
 ## Data model (summary)
 
@@ -135,7 +136,8 @@ GET    /api/settings                          → SettingsResponse (startup_view
 PUT    /api/settings  {startup_view?, theme?, last_board_id??, data_dir??, mirror_dir??, mirror_schedule?}  → SettingsResponse — writes ~/.config/synkban/synkban.toml; startup_view ∈ {overview,last}, theme ∈ {system,light,dark}, mirror_schedule ∈ {off,daily,weekly} (Rust enums, 400 otherwise; an unknown value in the toml reads as the default); mirror_* rejected (400) in Web Mode, validated against data_dir/config_dir overlap (400) in Desktop Mode; double-Option fields (last_board_id/data_dir/mirror_dir): null clears/reverts, absent leaves unchanged; data_dir/mirror_dir are trimmed and must not be blank. data_dir change needs a restart to take effect.
 POST   /api/mirror/run                        → MirrorStatus (Desktop Mode only, else 400; runs configured Readable Mirror synchronously)
 GET    /api/changes                          → { mtime: u64 } (newest file mtime, for poll efficiency)
-GET    /api/warnings                          → { warnings: string[] } (data-integrity warnings: corrupt/unreadable files the walker skipped)
+GET    /api/warnings                          → { warnings: {kind, path, message}[] } (kind ∈ {unreadable,hidden,conflict,leftover,unexpected}; path relative to the data dir, `/`-separated, dirs end in `/`; sorted by kind, path; ADR-0040)
+POST   /api/cleanup                           → { removed: number } (deletes exactly the `leftover` entries, past the 5-min grace; never conflicts/hidden/unexpected/unreadable)
 GET    /api/boards?today=YYYY-MM-DD          → Board[] (non-archived only) with stats {cards, overdue (due < today), edited_at (newest mtime, ms)} (today calendar-validated, 400 otherwise)
 GET    /api/boards/archive                   → Board[] (archived boards only)
 POST   /api/boards          {title}          → Board (201; non-empty title required across board/list/card/label create & update, 400 otherwise)
@@ -151,7 +153,7 @@ DELETE /api/labels/:id                       → 204
 
 POST   /api/boards/:bid/lists {title}        → List (201)
 PUT    /api/lists/:id    {title?,pos?,collapsed?} → List
-DELETE /api/lists/:id                        → 204
+DELETE /api/lists/:id                        → 204 (409 when its folder holds files Synkban doesn't manage — conflict copies, strays; ADR-0040)
 
 GET    /api/boards/:bid/archive              → Card[] (archived cards, sorted by archival date desc)
 
@@ -189,6 +191,7 @@ DELETE /api/cards/:cid/attachments/:att_id    → 204 (also strips inline refere
 - Board writes apply the server's response to the store (`store.updateCard(…)` etc.), not `refetch()`; reload only when the response doesn't carry the effect (label merge, archive restore), and it reconciles. Store rows are live proxies updated in place: effects must track the fields they use (the root never changes), copy arrays into local edit state, never mutate them (ADR-0039).
 - E2E tests: wait for animations/`networkidle`, dialog/overlay focus (`toBeFocused()`) and close (`toHaveCount(0)`), arm `waitForEvent("filechooser")` before an awaited UI step when triggering via raw `keyboard.press()`, blur onto focusable elements inside `focusTrap`, use `expect.poll`/`toPass` for scroll, layout, drag-and-drop, and API persistence after UI mutations, and run the full `pnpm run test:e2e` suite after shared-UI/menu changes (ADR-0018).
 - Position gaps are fine; don't normalise.
+- Data is `{valid-id}.json` / `{valid-id}/` holding that id (`names.rs`); anything else in the tree is reported, never loaded — don't hand-roll `*.json` filters (ADR-0040).
 - Card lookups go through `card_index.rs` (cached, verified by one `stat`, disk scan on miss); list and label lookups still scan boards — fine at this scale, don't add caches without measuring.
 - Code that rewrites a card must use `read_card` (keeps history, ADR-0005).
 - Top-level `.ProseMirror` block styles in `app.css` must not set horizontal `margin` shorthand (use `margin-block` / `margin-top` / `margin-bottom`): Notes mode centres every top-level block to `--text-measure` by default, except explicit wide-content exceptions (`table`, `pre`, `.lua-block`; ADR-0022).

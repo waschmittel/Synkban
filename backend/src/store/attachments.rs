@@ -36,7 +36,8 @@ pub(crate) fn load_attachments(data_dir: &Path, board_id: &str, card_id: &str) -
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().is_some_and(|e| e == "json") {
+            // `{att-id}.json` only: a conflict copy would be a second attachment.
+            if crate::store::names::json_file_id(&entry.file_name().to_string_lossy()).is_some() {
                 match read_json::<Attachment>(&path) {
                     Ok(att) => out.push(att),
                     Err(e) => crate::store::io::warn_skip(data_dir, &path, "attachment", &e),
@@ -357,8 +358,8 @@ mod tests {
 
         let warnings = drain_warnings();
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("broken.json"));
-        assert!(warnings[0].contains("attachment"));
+        assert!(warnings[0].path.ends_with("/broken.json"));
+        assert!(warnings[0].message.contains("attachment"));
     }
 
     #[test]

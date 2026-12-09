@@ -9,7 +9,10 @@ use crate::fields::{ListTitle, Position};
 use crate::models::List;
 use crate::store::card_index::{self, CardLocation};
 use crate::store::cards::{read_card, write_card};
-use crate::store::io::{now_timestamp, read_json, remove_dir_if_empty, track, write_json};
+use crate::store::io::{
+    now_timestamp, read_dir_live, read_json, remove_dir_if_empty, track, write_json,
+};
+use crate::store::names::{is_noise, is_own_temp, json_file_id};
 use crate::store::paths::*;
 use crate::store::walk;
 
@@ -109,6 +112,7 @@ fn archive_into_orphans(
         .iter()
         .map(|path| read_card(path))
         .collect::<Result<Vec<_>, _>>()?;
+    refuse_unmanaged_files(data_dir, board_id, list_id, &cards)?;
     for mut card in cards {
         card.archived = true;
         card.archived_at = Some(now_timestamp());
@@ -117,6 +121,42 @@ fn archive_into_orphans(
         ids.push(card.id);
     }
     Ok(ids)
+}
+
+/// Deleting a list removes its folder, so anything in it that isn't ours to
+/// drop — sync-conflict copies, strays, a card stored under another card's
+/// name (archiving would overwrite that card) — stops the delete (ADR-0040:
+/// never delete what the user may need). Noise and our temp files may go.
+fn refuse_unmanaged_files(
+    data_dir: &Path,
+    board_id: &str,
+    list_id: &str,
+    cards: &[crate::models::Card],
+) -> Result<(), AppError> {
+    let disposable = |name: &str| is_noise(name) || is_own_temp(name);
+    let mut found = Vec::new();
+    for entry in read_dir_live(&list_dir(data_dir, board_id, list_id))? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name != "list.json" && name != "cards" && !disposable(&name) {
+            found.push(name);
+        }
+    }
+    for entry in read_dir_live(&cards_dir(data_dir, board_id, list_id))? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let misnamed = json_file_id(&name).is_some_and(|id| !cards.iter().any(|c| c.id == id));
+        if (json_file_id(&name).is_none() && !disposable(&name)) || misnamed {
+            found.push(format!("cards/{name}"));
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    found.sort();
+    Err(AppError::Conflict(format!(
+        "The list folder also holds files Synkban doesn't manage ({}). \
+         Resolve or move them first (see the warnings banner), then delete the list.",
+        found.join(", ")
+    )))
 }
 
 #[cfg(test)]
@@ -255,6 +295,80 @@ mod tests {
             !archived_cards_dir(d.path(), &b.id).exists(),
             "nothing copied before the failure"
         );
+    }
+
+    #[test]
+    fn delete_list_refuses_files_it_would_lose() {
+        let d = tmp();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        for (i, stray) in [
+            "cards/a.sync-conflict-20260101-120000-ABCDEFG.json",
+            "cards/notes.txt",
+            "cards/.0b7e6c5a-1d2f-4a3b-9c8d-7e6f5a4b3c2d.json.icloud",
+            "list.json.orig",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let l = create_list(d.path(), &b.id, &valid(&format!("L{i}"))).unwrap();
+            let c = create_card(d.path(), &l.id, &valid("Card")).unwrap();
+            let dir = list_dir(d.path(), &b.id, &l.id);
+            fs::write(dir.join(stray), b"{}").unwrap();
+
+            let err = delete_list(d.path(), &l.id).unwrap_err();
+            assert!(
+                matches!(&err, AppError::Conflict(m) if m.contains(stray)),
+                "{stray}: {err}"
+            );
+            assert!(dir.join(stray).exists(), "{stray} kept");
+            assert!(cards_dir(d.path(), &b.id, &l.id)
+                .join(format!("{}.json", c.id))
+                .exists());
+            assert!(
+                !archived_cards_dir(d.path(), &b.id).exists(),
+                "{stray}: nothing archived"
+            );
+        }
+    }
+
+    #[test]
+    fn delete_list_refuses_card_stored_under_another_name() {
+        let d = tmp();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        let c = create_card(d.path(), &l.id, &valid("Card")).unwrap();
+        let cdir = cards_dir(d.path(), &b.id, &l.id);
+        // A OneDrive-style copy holding the same id: archiving both would
+        // write one over the other.
+        fs::copy(
+            cdir.join(format!("{}.json", c.id)),
+            cdir.join(format!("{}-HOST.json", c.id)),
+        )
+        .unwrap();
+
+        let err = delete_list(d.path(), &l.id).unwrap_err();
+        assert!(
+            matches!(&err, AppError::Conflict(m) if m.contains("-HOST.json")),
+            "{err}"
+        );
+        assert!(list_dir(d.path(), &b.id, &l.id).exists());
+    }
+
+    #[test]
+    fn delete_list_ignores_noise_and_own_temp_files() {
+        let d = tmp();
+        let b = create_board(d.path(), &valid("Board")).unwrap();
+        let l = create_list(d.path(), &b.id, &valid("L")).unwrap();
+        create_card(d.path(), &l.id, &valid("Card")).unwrap();
+        let dir = list_dir(d.path(), &b.id, &l.id);
+        fs::write(dir.join(".DS_Store"), b"x").unwrap();
+        fs::write(dir.join("cards/Thumbs.db"), b"x").unwrap();
+        let temp = crate::store::io::tmp_sibling(&dir.join("list.json"));
+        fs::write(&temp, b"x").unwrap();
+
+        delete_list(d.path(), &l.id).unwrap();
+        assert!(!dir.exists());
+        assert_eq!(get_archived_cards(d.path(), &b.id).unwrap().len(), 1);
     }
 
     #[test]

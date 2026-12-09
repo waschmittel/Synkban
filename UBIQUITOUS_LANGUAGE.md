@@ -27,7 +27,11 @@
 | **Saved Card** | The persisted state of a **Card**; PDF export and history use it, never unsaved modal edits (ADR-0007) | Committed card |
 | **Dirty** | The card modal has unsaved edits; closing goes through the unsaved guard; marked by a dot on the detail's card icon | Modified |
 | **Draft** | The open card's unsaved edits — one per machine, in the config dir — so a crash loses nothing; app start reopens it only if the card is unchanged since (ADR-0024) | Autosave, backup, kept edits |
-| **Warning** | A data-integrity notice for a corrupt/unreadable file the walkers skipped (`/api/warnings`) | Error banner |
+| **Warning** | A typed notice (`{kind, path, message}`, `/api/warnings`) about something on disk the app can't use; kinds: `unreadable`, `hidden`, `conflict`, `leftover`, `unexpected` (ADR-0040) | Error banner |
+| **Hidden Data** | Data on disk the app doesn't show: a board/list folder without its marker file, a record stored under another id, the same card in two places, a file iCloud offloaded (`.X.icloud`) (`hidden` warning) | Missing data |
+| **Sync Conflict** | A copy a sync tool (Syncthing, Dropbox, Nextcloud, …) left beside the original; never loaded, never deleted automatically (`conflict` warning) | Duplicate card |
+| **Leftover** | Garbage cleanup deletes: a deleted card's attachments, a partial attachment, an interrupted save's temp file, older than the 5-minute grace (`leftover` warning, `POST /api/cleanup`, ADR-0004) | Orphan, junk |
+| **Noise** | OS, sync-tool and VCS metadata — every dotfile except our temp files and iCloud placeholders, plus `Thumbs.db`, `desktop.ini`, … — ignored and never warned about | Leftover |
 | **Network Banner** | Non-blocking alert (`NetworkBanner`) shown when the server is unreachable or a write fails, keeping loaded views intact (ADR-0026) | Warning |
 | **Data Directory** | Root of all board files; resolved `--data-dir` > `DATA_DIR` > config > default (ADR-0002) | Storage folder |
 | **Settings** | User preferences in `synkban.toml` (`startup_view`, `last_board_id`, `theme`, `data_dir`, `mirror_dir`, `mirror_schedule`), served by the backend | Preferences, config (for UI choices) |

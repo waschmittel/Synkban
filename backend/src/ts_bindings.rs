@@ -36,7 +36,7 @@ fn generate() -> (String, Vec<String>) {
     bindings!(&cfg;
         Label, ChecklistItem, Attachment, BoardMode, Board, BoardStats, List,
         CardContent, HistoryEntry, CardHistory, Card, BoardDetail, ListWithCards,
-        ChangeCheck, WarningList, MirrorStatus, StartupView, Theme, MirrorSchedule,
+        ChangeCheck, WarningKind, Warning, WarningList, CleanupResult, MirrorStatus, StartupView, Theme, MirrorSchedule,
         SettingsResponse,
         CreateBoard, UpdateBoard, ReorderBoards, CreateList, UpdateList, CreateCard,
         UpdateCard, CreateLabel, UpdateLabel, ReorderLabels, CopyAttachment,
