@@ -154,13 +154,13 @@ PUT    /api/boards/:bid/labels/order {ids: string[]} → 204 — reorder labels 
 DELETE /api/labels/:id                       → 204
 
 POST   /api/boards/:bid/lists {title}        → List (201)
-PUT    /api/lists/:id    {title?,pos?,collapsed?} → List
+PUT    /api/lists/:id    {title?,position?,collapsed?} → List
 DELETE /api/lists/:id                        → 204 (409 when its folder holds files Synkban doesn't manage — conflict copies, strays; ADR-0040)
 
 GET    /api/boards/:bid/archive              → Card[] (archived cards, sorted by archival date desc)
 
 POST   /api/lists/:lid/cards {title, label_ids?, due_date?} → Card (201; due_date calendar-validated, unknown/duplicate label_ids pruned)
-PUT    /api/cards/:id  {title?,desc?,pos?,list_id?,label_ids?,archived?,due_date?,checklist?} → Card (desc validated against schema.json, due_date calendar-validated, checklist items require unique non-empty id + non-empty text; 400 otherwise)
+PUT    /api/cards/:id  {title?,description?,position?,list_id?,label_ids?,archived?,due_date?,checklist?} → Card (description validated against schema.json, due_date calendar-validated, checklist items require unique non-empty id + non-empty text; 400 otherwise)
 DELETE /api/cards/:id                        → 204
 
 GET    /api/draft                             → Draft | null (the one crash draft, config dir, ADR-0024)
