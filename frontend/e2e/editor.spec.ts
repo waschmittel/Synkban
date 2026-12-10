@@ -105,6 +105,35 @@ test("new card in board view: text style and insert dropdowns are never clipped 
   await expect(editor(page).locator("h1")).toHaveCount(1);
 });
 
+// Guards the reason prosemirror-view was once pinned to 1.42.9: 1.43.0–1.44.0
+// could leave this click's selection outside the <p>, disabling styles and marks.
+test("clicking below the paragraph of an unfocused empty editor puts the caret in it", async ({ page, request }) => {
+  const board = await (await request.post("/api/boards", { data: { title: "Editor Click Below" } })).json();
+  const list = await (await request.post(`/api/boards/${board.id}/lists`, { data: { title: "Todo" } })).json();
+  await request.post(`/api/lists/${list.id}/cards`, { data: { title: "Editor card" } });
+  await page.goto(`/board/${board.id}`);
+  await page.locator(".card", { hasText: "Editor card" }).click();
+  await expect(page.locator(".modal-title-input")).toBeFocused();
+  await expect(editor(page)).not.toBeFocused();
+  const box = (await editor(page).boundingBox())!;
+  const p = (await editor(page).locator("p").boundingBox())!;
+  expect(box.y + box.height - 4).toBeGreaterThan(p.y + p.height);
+  await page.mouse.click(box.x + 20, box.y + box.height - 4);
+  await expect(editor(page)).toBeFocused();
+  await settle(page);
+  const caretInP = await page.evaluate(() => {
+    const n = getSelection()?.anchorNode;
+    return !!(n instanceof Element ? n : n?.parentElement)?.closest(".ProseMirror p");
+  });
+  expect(caretInP).toBe(true);
+
+  await expect(typeDropdown(page)).toBeEnabled();
+  await page.keyboard.press("ControlOrMeta+b");
+  await page.keyboard.type("bold");
+  await expect(editor(page).locator("p > strong")).toHaveText("bold");
+  await expect(editor(page).locator("p")).toHaveCount(1);
+});
+
 test("text style dropdown is disabled inside a table cell", async ({ page, request }) => {
   await openEditor(page, request, "Editor Type Table");
   await page.keyboard.press("ControlOrMeta+k");

@@ -100,6 +100,6 @@ docker build -t synkban .
 
 The `Dockerfile` is a multi-stage build:
 
-1. **node:22** — builds the frontend
-2. **rust:1.99.1** — copies `frontend/dist` into `static/` and compiles the backend with embedded assets
-3. **debian:bookworm-slim** — minimal runtime image with just the binary
+1. **node:26** — builds the frontend
+2. **rust:1.100.1** — copies `frontend/dist` into `static/` and compiles the backend with embedded assets
+3. **debian:trixie-slim** — minimal runtime image with just the binary

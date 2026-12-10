@@ -201,9 +201,9 @@ DELETE /api/cards/:cid/attachments/:att_id    → 204 (also strips inline refere
 ## Docker
 
 Multi-stage Dockerfile:
-1. `node:22-bookworm-slim` — frontend build
-2. `rust:1.95-bookworm` — backend build (with frontend assets in `static/`)
-3. `debian:bookworm-slim` — runtime (just the binary)
+1. `node:26-trixie-slim` — frontend build
+2. `rust:1.100.1-trixie` — backend build (with frontend assets in `static/`)
+3. `debian:trixie-slim` — runtime (just the binary)
 
 Persistent data: mount volume at `/app/data`.
 

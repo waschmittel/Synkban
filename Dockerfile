@@ -1,14 +1,14 @@
-FROM node:22-bookworm-slim AS frontend-build
+FROM node:26-trixie-slim AS frontend-build
 ARG SYNKBAN_VERSION=dev
 ENV SYNKBAN_VERSION=${SYNKBAN_VERSION}
 WORKDIR /app/frontend
-RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
-COPY frontend/package.json frontend/pnpm-lock.yaml* frontend/pnpm-workspace.yaml* ./
+RUN corepack enable && corepack prepare pnpm@12.28.0 --activate
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm run build
 
-FROM rust:1.100.1-bookworm AS backend-build
+FROM rust:1.100.1-trixie AS backend-build
 ARG SYNKBAN_VERSION=dev
 ENV SYNKBAN_VERSION=${SYNKBAN_VERSION}
 WORKDIR /app/backend
@@ -21,7 +21,7 @@ COPY --from=frontend-build /app/frontend/src/assets/synkban-icons.ttf /app/front
 COPY --from=frontend-build /app/frontend/dist ./static
 RUN cargo build --release
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 

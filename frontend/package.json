@@ -3,7 +3,6 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "//prosemirror-view": "Pinned to 1.42.9 (keep in sync with pnpm-workspace.yaml): 1.43.0+/1.44.0 mouse-selection rewrite leaves selection outside <p> when clicking below it in an unfocused empty editor; unpin once fixed upstream.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -24,15 +23,15 @@
     "prosemirror-schema-list": "^1.6.1",
     "prosemirror-state": "^1.4.4",
     "prosemirror-tables": "^1.8.5",
-    "prosemirror-view": "1.42.9",
+    "prosemirror-view": "^1.44.3",
     "solid-js": "^1.9.20",
     "wasmoon": "^1.16.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
-    "vite": "^8.4.0",
+    "vite": "^8.4.2",
     "vite-plugin-solid": "^2.11.17",
     "vitest": "^5.1.2"
   }

@@ -32,7 +32,7 @@ base64 = "0.23.1"
 [dev-dependencies]
 # Outlines for the icon font generator (ADR-0041), write-fonts' version.
 kurbo = "0.13.1"
-lopdf = "0.47.0"
+lopdf = "0.48.0"
 tempfile = "3"
 # API DTO types for the frontend, test-only (ADR-0037). `deserialize_with`
 # (double-Option patch fields) is the only serde attribute it can't read.
