@@ -59,6 +59,8 @@
 | **Text Style** | Block type of a description paragraph: Plain text, Code block, Lua block, Heading 1–3 (never "H1") | Block type, format |
 | **Lua Block** | Runnable Lua 5.4 scratchpad block (`lua_block`, ADR-0028) for short calculations and note helpers; runs on demand in a sandboxed Web Worker and persists `{ output, error, ran_hash }` | Script block, macro |
 | **Footnote** | A numbered reference (`footnote_ref`) in the description linked by id to a definition (`footnote_def`) pinned at the bottom (`footnote_list`); ordered by first reference in the editor, restarting per page in exported PDFs (ADR-0030) | Endnote |
+| **Icon Code** | One of eight typed codes (`(/)`, `(x)`, `(+)`, `(-)`, `(i)`, `(?)`, `(!)`, `(*)`) that turns into a **Status Icon** in the description or a card title (ADR-0041) | Emoticon, shortcode |
+| **Status Icon** | The Unicode character an **Icon Code** inserts (✅ ❌ ➕ ⛔ ℹ ❓ ⚠ ⭐), drawn everywhere by the bundled colour font Synkban Icons (ADR-0041) | Emoji, smiley |
 | **Highlight** | An inline `highlight` mark carrying one of 8 semantic color names (`yellow`, `orange`, `red`, `pink`, `purple`, `blue`, `green`, `gray`) that adapt to light, dark, and PDF surfaces (ADR-0031) | Marker, text background |
 | **Alert** | A dedicated semantic callout block (`alert` node) of kind `note`, `tip`, `important`, `warning`, or `caution` with a colored accent bar, icon, and header (ADR-0031) | Admonition, callout |
 | **Header Row** | First row of a description table; always the header, source of column alignment (ADR-0017) | Table head |

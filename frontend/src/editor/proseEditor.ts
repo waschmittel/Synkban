@@ -16,6 +16,7 @@ import { enclosingList, toBulletList, toOrderedList } from "./lists";
 import { exampleSetup } from "prosemirror-example-setup";
 import { keymap } from "prosemirror-keymap";
 import { autolinkInputRules, handleAutolinkPaste } from "./autolink";
+import { iconCodeInputRules } from "./iconCodes";
 import { blockEscapeKeymap, gapPosAtY, inListItem } from "./blockEscape";
 import { createFootnoteDefView, createFootnoteRefView, footnotePlugins } from "./footnotes";
 import { createLuaBlockView, luaPlugins } from "./lua/luaBlock";
@@ -236,6 +237,7 @@ export function createCardEditor(
       blockEscapeKeymap,
       listKeymap,
       autolinkInputRules(schema),
+      iconCodeInputRules(schema),
       ...exampleSetup({ schema, menuBar: true, menuContent: toolbarContent(hooks) }),
     ],
   });

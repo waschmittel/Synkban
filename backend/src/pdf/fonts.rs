@@ -17,9 +17,11 @@ pub(super) enum Face {
     Hebrew = 7,
     Devanagari = 8,
     Thai = 9,
+    /// Synkban Icons (ADR-0041): its status icons win over every other face.
+    Icons = 10,
 }
 
-static FONT_DATA: [&[u8]; 10] = [
+static FONT_DATA: [&[u8]; 11] = [
     include_bytes!("../../fonts/DejaVuSans.ttf"),
     include_bytes!("../../fonts/DejaVuSans-Bold.ttf"),
     include_bytes!("../../fonts/DejaVuSans-Oblique.ttf"),
@@ -30,6 +32,22 @@ static FONT_DATA: [&[u8]; 10] = [
     include_bytes!("../../fonts/NotoSansHebrew.ttf"),
     include_bytes!("../../fonts/NotoSansDevanagari.ttf"),
     include_bytes!("../../fonts/NotoSansThai.ttf"),
+    crate::icon_font::ICON_FONT,
+];
+
+/// Every face, in `FONT_DATA` order.
+const ALL: [Face; 11] = [
+    Face::Regular,
+    Face::Bold,
+    Face::Italic,
+    Face::BoldItalic,
+    Face::Mono,
+    Face::Emoji,
+    Face::Arabic,
+    Face::Hebrew,
+    Face::Devanagari,
+    Face::Thai,
+    Face::Icons,
 ];
 
 /// Tried in this order for a character the style's own face lacks.
@@ -45,6 +63,14 @@ const FALLBACKS: [Face; 6] = [
 impl Face {
     pub fn rtl(self) -> bool {
         matches!(self, Face::Arabic | Face::Hebrew)
+    }
+
+    /// The Noto fonts (emoji and scripts) are variable.
+    fn variable(self) -> bool {
+        matches!(
+            self,
+            Face::Emoji | Face::Arabic | Face::Hebrew | Face::Devanagari | Face::Thai
+        )
     }
 
     fn is_script(self) -> bool {
@@ -93,9 +119,8 @@ impl Fonts {
     pub fn load() -> Result<Self, AppError> {
         let mut kr = Vec::new();
         let mut bz = Vec::new();
-        for (i, data) in FONT_DATA.into_iter().enumerate() {
-            // The Noto fonts (emoji and scripts) are variable.
-            let variable = i >= Face::Emoji as usize;
+        for (face, data) in ALL.into_iter().zip(FONT_DATA) {
+            let variable = face.variable();
             kr.push(krilla_font(data, variable)?);
             bz.push(shaping_face(data, variable)?);
         }
@@ -107,9 +132,10 @@ impl Fonts {
     }
 
     /// Splits text into runs that each use one face: the style's own face,
-    /// or a script/emoji/fallback face for characters it lacks. Control and
-    /// zero-width characters (and emoji skin-tone/variation selectors, which
-    /// a monochrome font can't show) are dropped; a character no face has
+    /// or a script/emoji/fallback face for characters it lacks; the icon
+    /// font's characters always use it. Control and zero-width characters
+    /// (and emoji skin-tone/variation selectors, which a monochrome font
+    /// can't show) are dropped; a character no face has
     /// becomes `?`, because PDF/A forbids `.notdef` glyphs. `\n` is kept.
     pub fn runs(&self, primary: Face, s: &str) -> Vec<(Face, String)> {
         let mut out: Vec<(Face, String)> = Vec::new();
@@ -135,6 +161,9 @@ impl Fonts {
     }
 
     fn pick(&self, primary: Face, c: char, prev: Option<Face>) -> Option<Face> {
+        if self.has(Face::Icons, c) {
+            return Some(Face::Icons);
+        }
         if let Some(f) = Face::of_script(c) {
             if self.has(f, c) {
                 return Some(f);

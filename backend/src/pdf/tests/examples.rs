@@ -544,6 +544,38 @@ fn corner_cases() -> Vec<(&'static str, CardExport)> {
                 ]}),
             ])
         }),
+        ("23-status-icons", {
+            let mut e = titled(
+                with_description(vec![
+                    h(1, "\u{2705} Done \u{274C} Failed \u{26A0} Risky"),
+                    para("All eight in running text: \u{2705} done, \u{274C} failed, \u{2795} added, \u{26D4} removed, \u{2139} info, \u{2753} open question, \u{26A0} warning, \u{2B50} highlight."),
+                    p(vec![
+                        json!({"type": "text", "marks": [{"type": "strong"}], "text": "Bold \u{2705}"}),
+                        text_node(" "),
+                        json!({"type": "text", "marks": [{"type": "em"}], "text": "italic \u{274C}"}),
+                        text_node(" with emoji selectors \u{26A0}\u{FE0F} \u{2139}\u{FE0F}, back to back \u{2705}\u{2705}\u{274C}, and next to other emoji \u{1F680}\u{2B50}\u{2714}."),
+                    ]),
+                    list_node("bullet_list", vec![
+                        vec![para("\u{2705} write the changelog")],
+                        vec![para("\u{2753} who signs the release?")],
+                    ]),
+                    table_node(&[
+                        vec!["Check", "Status"],
+                        vec!["Build", "\u{2705}"],
+                        vec!["Lint", "\u{26A0} 3 warnings"],
+                        vec!["E2E", "\u{274C}"],
+                    ]),
+                    h(3, "Small heading \u{2795}\u{26D4}"),
+                ]),
+                "Release \u{2705} with icons \u{26A0} in the **title \u{2B50}**",
+            );
+            e.card.checklist = vec![ChecklistItem {
+                id: "1".into(),
+                text: "\u{2139} icons in a checklist".into(),
+                done: false,
+            }];
+            e
+        }),
     ];
     // Unless a case sets its own title, the file name is the title.
     cases

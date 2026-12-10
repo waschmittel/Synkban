@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, Show, type JSX } from "solid-js";
 import { tip } from "../shared/platform";
+import { handleIconCodeBackspace, handleIconCodeInput } from "../shared/iconCodes";
 
 interface Props {
   placeholder: string;
@@ -12,6 +13,8 @@ interface Props {
   preview?: (value: string) => JSX.Element;
   /// Rejects a submit (e.g. nothing left but tokens).
   valid?: (value: string) => boolean;
+  /// Typed icon codes like `(/)` become icons (card titles, ADR-0041).
+  iconCodes?: boolean;
 }
 
 // The form is re-created whenever its list is (a Notes tab switch, the other
@@ -120,7 +123,11 @@ export default function AddForm(props: Props) {
           type="text"
           placeholder={props.placeholder}
           value={value()}
-          onInput={(e) => updateValue(e.currentTarget.value)}
+          onInput={(e) => {
+            if (props.iconCodes) handleIconCodeInput(e);
+            updateValue(e.currentTarget.value);
+          }}
+          onKeyDown={(e) => props.iconCodes && handleIconCodeBackspace(e)}
         />
         {props.preview?.(value())}
         <div class="add-form-actions">

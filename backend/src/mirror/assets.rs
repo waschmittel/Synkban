@@ -2,6 +2,8 @@
 //! `README.md` (timestamp-free explanation) and `style.css` (shared by
 //! `index.html` and every `boards/<bid>/cards/<cid>/card.html`).
 
+use std::sync::LazyLock;
+
 pub const README_MD: &str = "\
 # Synkban Readable Mirror
 
@@ -32,8 +34,21 @@ detail pane can display `card.html`).
 - `.synkban-mirror.json` — Manifest tracking only the files and folders Synkban created. Any other files you keep in this folder are left untouched.
 ";
 
-pub const STYLE_CSS: &str = r#"/* Synkban Readable Mirror — shared by index.html and card.html */
-:root {
+/// `style.css`: the icon font (ADR-0041), inlined so the mirror stays
+/// self-contained and works from `file://`, then the rules.
+pub static STYLE_CSS: LazyLock<String> = LazyLock::new(|| {
+    use base64::Engine;
+    let font = base64::engine::general_purpose::STANDARD.encode(crate::icon_font::ICON_FONT);
+    format!(
+        "/* Synkban Readable Mirror — shared by index.html and card.html */\n\
+         @font-face {{\n  font-family: \"Synkban Icons\";\n  \
+         src: url(data:font/ttf;base64,{font}) format(\"truetype\");\n  \
+         unicode-range: {};\n}}\n{RULES}",
+        crate::icon_font::UNICODE_RANGE
+    )
+});
+
+const RULES: &str = r#":root {
   color-scheme: light dark;
   --bg: #ffffff;
   --bg-muted: #f6f8fa;
@@ -112,7 +127,7 @@ body {
   padding: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: "Synkban Icons", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   line-height: 1.55;
 }
 
@@ -693,3 +708,28 @@ mark[data-color="gray"] { background: var(--hl-gray); color: inherit; border-rad
   }
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::STYLE_CSS;
+    use base64::Engine;
+
+    #[test]
+    fn style_css_inlines_the_icon_font_first_in_the_body_stack() {
+        let css = STYLE_CSS.as_str();
+        let b64 = css
+            .split("url(data:font/ttf;base64,")
+            .nth(1)
+            .and_then(|r| r.split(')').next())
+            .expect("inlined font");
+        let font = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
+        assert_eq!(font, crate::icon_font::ICON_FONT);
+        assert!(css.contains(&format!(
+            "unicode-range: {};",
+            crate::icon_font::UNICODE_RANGE
+        )));
+        assert!(css.contains("  font-family: \"Synkban Icons\", -apple-system,"));
+    }
+}

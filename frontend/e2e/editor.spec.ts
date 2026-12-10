@@ -89,10 +89,10 @@ test("new card in board view: text style and insert dropdowns are never clipped 
   await assertAllItemsUnclipped(".ProseMirror-menu-dropdown-menu.type-dropdown", 6);
   await expect(page.locator(".ProseMirror-menu-dropdown-menu.type-dropdown .insert-menu-icon svg")).toHaveCount(6);
 
-  // Opening Insert closes Text style (exclusive) and shows all 8 items unclipped.
+  // Opening Insert closes Text style (exclusive) and shows all 9 items unclipped.
   await page.locator(".ProseMirror-menu-dropdown.insert-dropdown").click();
   await expect(page.locator(".ProseMirror-menu-dropdown-menu.type-dropdown")).toHaveCount(0);
-  await assertAllItemsUnclipped(".ProseMirror-menu-dropdown-menu.insert-dropdown", 8);
+  await assertAllItemsUnclipped(".ProseMirror-menu-dropdown-menu.insert-dropdown", 9);
 
   // Keyboard navigation inside the toolbar dropdown works (↓ + Enter); Heading 1 is first.
   await page.keyboard.press("Escape");
@@ -306,6 +306,7 @@ test("Accel+K menu is contextual: link, inline code, text style", async ({ page,
   const labels = page.locator(".table-menu-item .table-menu-label");
   await expect(labels).toHaveText([
     "Add link…", "Remove link", "Inline code", "Highlight", "Highlight color…", "Insert image…", "Insert footnote",
+    "Insert status icon…",
     "Heading 1", "Heading 2", "Heading 3", "Plain text", "Code block", "Lua block",
     "Insert table (3×3)", "Insert matrix (3×3)", "Insert alert…",
   ]);

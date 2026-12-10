@@ -36,10 +36,11 @@ test("top bar groups Footnote, Image, Table, Matrix, lists and Blockquote into a
 
   await insertDropdown(page).click();
   const menuItems = page.locator(".ProseMirror-menu-dropdown-menu .insert-menu-item");
-  await expect(menuItems).toHaveCount(8);
+  await expect(menuItems).toHaveCount(9);
   await expect(menuItems).toHaveText([
     "Footnote",
     "Image",
+    "Status icon",
     "Table",
     "Matrix",
     "Bullet list",
@@ -47,7 +48,7 @@ test("top bar groups Footnote, Image, Table, Matrix, lists and Blockquote into a
     "Blockquote",
     "Alert",
   ]);
-  await expect(menuItems.locator("svg")).toHaveCount(8);
+  await expect(menuItems.locator("svg")).toHaveCount(9);
 
   // Blockquote works from the Insert menu.
   await menuItems.filter({ hasText: "Blockquote" }).click();

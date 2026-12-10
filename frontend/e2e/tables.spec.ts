@@ -125,12 +125,13 @@ test("table menu: groups, icons, and every action closes the menu", async ({ pag
   // Link / code / move / insert / align / paragraph / delete: seven groups,
   // six dividers, an icon each, no group headings. No text styles: cell blocks are fixed.
   const items = page.locator(".table-menu-item");
-  await expect(items).toHaveCount(23);
+  await expect(items).toHaveCount(24);
   await expect(page.locator(".table-menu-sep")).toHaveCount(6);
-  await expect(page.locator(".table-menu-item .table-menu-icon svg")).toHaveCount(23);
+  await expect(page.locator(".table-menu-item .table-menu-icon svg")).toHaveCount(24);
   await expect(page.locator(".table-menu-title")).toHaveCount(0);
   await expect(items.locator(".table-menu-label")).toHaveText([
     "Add link…", "Remove link", "Inline code", "Highlight", "Highlight color…", "Insert image…", "Insert footnote",
+    "Insert status icon…",
     "Move row up", "Move row down", "Move column left", "Move column right",
     "Insert row above", "Insert row below", "Insert column left", "Insert column right",
     "Align column left", "Align column center", "Align column right",

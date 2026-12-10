@@ -370,18 +370,39 @@ fn assert_in_order(text: &str, needles: &[&str]) {
 }
 
 /// Structural PDF/A checks that don't need an external validator: every font
-/// is embedded, XMP declares PDF/A-2u, nothing encrypted or attached.
+/// is embedded (a Type 3 font, which krilla draws colour glyphs with, carries
+/// its glyphs as `CharProcs` and a `ToUnicode` map instead), XMP declares
+/// PDF/A-2u, nothing encrypted or attached.
 fn assert_pdfa(pdf: &[u8]) {
     use lopdf::Object;
     let doc = lopdf::Document::load_mem(pdf).expect("parses");
     assert!(!doc.is_encrypted(), "PDF/A forbids encryption");
-    let mut descriptors = 0;
+    let name = |d: &lopdf::Dictionary, key: &[u8]| -> Option<Vec<u8>> {
+        d.get(key).ok()?.as_name().ok().map(<[u8]>::to_vec)
+    };
+    let mut type3_descriptors = std::collections::HashSet::new();
     for obj in doc.objects.values() {
         let Object::Dictionary(d) = obj else { continue };
-        if d.get(b"Type").ok().and_then(|t| t.as_name().ok()) == Some(b"FontDescriptor") {
+        if name(d, b"Subtype").as_deref() == Some(b"Type3") {
+            assert!(
+                d.has(b"CharProcs") && d.has(b"ToUnicode"),
+                "Type 3 font: {d:?}"
+            );
+            if let Ok(r) = d.get(b"FontDescriptor").and_then(Object::as_reference) {
+                type3_descriptors.insert(r);
+            }
+        }
+    }
+    let mut descriptors = 0;
+    for (id, obj) in &doc.objects {
+        let Object::Dictionary(d) = obj else { continue };
+        if name(d, b"Type").as_deref() == Some(b"FontDescriptor") {
             descriptors += 1;
             assert!(
-                d.has(b"FontFile") || d.has(b"FontFile2") || d.has(b"FontFile3"),
+                type3_descriptors.contains(id)
+                    || d.has(b"FontFile")
+                    || d.has(b"FontFile2")
+                    || d.has(b"FontFile3"),
                 "font descriptor without embedded font program: {d:?}"
             );
         }
@@ -1193,6 +1214,60 @@ fn mixed_script_line_uses_each_font() {
         Face::Emoji,
     ] {
         assert!(faces.contains(&(f as u8)), "face {} unused", f as u8);
+    }
+}
+
+#[test]
+fn status_icons_use_the_icon_font_in_every_style() {
+    // ⚠ and ℹ are in DejaVu too, but must not mix styles with the others.
+    let icons = "\u{2705}\u{274C}\u{2795}\u{26D4}\u{2139}\u{2753}\u{26A0}\u{2B50}";
+    let mut e = with_description(vec![
+        para(&format!(
+            "text {icons} \u{26A0}\u{FE0F}\u{2139}\u{FE0F} \u{2714}"
+        )),
+        json!({"type": "heading", "attrs": {"level": 1}, "content": [text_node(icons)]}),
+    ]);
+    e.card.title = format!("**{icons}**");
+    let (l, pdf) = build(&e);
+    assert_pdfa(&pdf);
+    let icon_runs: Vec<&str> = l.pages[0]
+        .iter()
+        .filter_map(|op| match op {
+            Op::Text { face, text, .. } if *face == Face::Icons => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    // Title (bold), paragraph (selectors dropped), heading; ✔ is not ours.
+    assert!(
+        icon_runs.iter().filter(|r| **r == icons).count() >= 3,
+        "{icon_runs:?}"
+    );
+    assert!(icon_runs.contains(&"\u{26A0}\u{2139}"), "{icon_runs:?}");
+    for op in &l.pages[0] {
+        if let Op::Text { face, text, .. } = op {
+            if *face != Face::Icons {
+                assert!(!text.chars().any(|c| icons.contains(c)), "{text:?}");
+            }
+        }
+    }
+    // The icons stay real text: copying from the PDF gives the characters.
+    // (lopdf's text extraction skips Type 3 fonts, so read their ToUnicode.)
+    let doc = lopdf::Document::load_mem(&pdf).unwrap();
+    let mut mapped = String::new();
+    for obj in doc.objects.values() {
+        let lopdf::Object::Dictionary(d) = obj else {
+            continue;
+        };
+        if d.get(b"Subtype").and_then(lopdf::Object::as_name).ok() != Some(b"Type3") {
+            continue;
+        }
+        let r = d.get(b"ToUnicode").unwrap().as_reference().unwrap();
+        let cmap = doc.get_object(r).unwrap().as_stream().unwrap();
+        mapped += &String::from_utf8_lossy(&cmap.decompressed_content().unwrap());
+    }
+    for c in icons.chars() {
+        let hex = format!("<{:04X}>", c as u32);
+        assert!(mapped.contains(&hex), "{c} not in ToUnicode: {mapped}");
     }
 }
 

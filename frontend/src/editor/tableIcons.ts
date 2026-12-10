@@ -37,6 +37,8 @@ export const ICONS = {
     '<path d="M3 6h18M11 12h10M11 18h10M7 10l-4 4 4 4"/>',
   alert:
     '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
+  statusIcon:
+    '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.5 9.5"/>',
   highlight:
     '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
   clearHighlight:

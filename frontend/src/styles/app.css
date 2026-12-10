@@ -1,3 +1,12 @@
+/* Status icons for icon codes like (/) (ADR-0041): first in the text stack,
+   limited to their characters; unicode-range must match icon_font.rs. */
+@font-face {
+  font-family: "Synkban Icons";
+  src: url("../assets/synkban-icons.ttf") format("truetype");
+  unicode-range: U+2139, U+26A0, U+26D4, U+2705, U+274C, U+2753, U+2795, U+2B50, U+FE0F;
+  font-display: block;
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -66,7 +75,7 @@
 }
 
 body {
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+  font-family: "Synkban Icons", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Helvetica Neue", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -1843,6 +1852,7 @@ html.theme-dark .list-collapse:hover {
 }
 
 .add-form input {
+  font-family: inherit; /* the icon font too (ADR-0041) */
   width: 100%;
   border: 2px solid var(--color-accent);
   border-radius: 6px;
@@ -2415,6 +2425,7 @@ dialog.image-preview-overlay::backdrop {
 }
 
 .modal-title-input {
+  font-family: inherit; /* the icon font too (ADR-0041) */
   flex: 1;
   min-width: 0;
   /* Long titles end in an ellipsis until edited (inputs drop it on focus). */
@@ -3478,6 +3489,21 @@ html.theme-dark .modal-history-btn:hover {
 .table-menu-item--active {
   font-weight: 600;
   color: var(--color-accent);
+}
+
+/* Status icon picker (ADR-0041): the icon in its own colours, then the code
+   to type instead. */
+.status-icon-menu-glyph {
+  width: 16px;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.status-icon-menu-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: var(--color-text-muted);
 }
 
 .table-menu-item kbd {
@@ -5600,6 +5626,7 @@ html.theme-dark .history-line--added .history-line-sign {
 }
 
 .filter-text-input {
+  font-family: inherit; /* the icon font too (ADR-0041) */
   border: 2px solid rgba(0, 0, 0, 0.15);
   border-radius: 6px;
   padding: 5px 28px 5px 10px;

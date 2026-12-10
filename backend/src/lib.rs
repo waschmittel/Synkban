@@ -7,6 +7,7 @@ pub mod fields;
 mod golden;
 pub mod guard;
 pub mod handlers;
+pub mod icon_font;
 pub mod mirror;
 pub mod models;
 pub mod pdf;

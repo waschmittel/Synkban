@@ -3,6 +3,7 @@ import type { Label } from "../shared/types";
 import { renderTitle } from "./Card";
 import DuePicker from "./DuePicker";
 import { parseIso } from "../card/dueDate";
+import { handleIconCodeBackspace, handleIconCodeInput } from "../shared/iconCodes";
 
 interface Props {
   text: string;
@@ -39,8 +40,13 @@ export default function FilterBar(props: Props) {
           type="text"
           placeholder="Filter cards..."
           value={props.text}
-          onInput={(e) => props.onTextChange(e.currentTarget.value)}
+          // Icon codes too, so `(x)` finds cards marked ❌ (ADR-0041).
+          onInput={(e) => {
+            handleIconCodeInput(e);
+            props.onTextChange(e.currentTarget.value);
+          }}
           onKeyDown={(e) => {
+            if (handleIconCodeBackspace(e)) return;
             if (e.key === "Escape") {
               e.stopPropagation();
               if (!isFiltering()) {

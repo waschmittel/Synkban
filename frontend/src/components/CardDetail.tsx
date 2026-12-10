@@ -26,6 +26,7 @@ import { isTypingIn } from "../shared/boardInput";
 import { imageRefIds, stripImageRefs } from "../card/imageRefs";
 import { modalDialog } from "../shared/modalDialog";
 import { handleMarkdownShortcut } from "../shared/mdInput";
+import { handleIconCodeBackspace, handleIconCodeInput } from "../shared/iconCodes";
 import { accel, hasAccel, hasAccelShift, tip } from "../shared/platform";
 import CardLabelSection from "./CardLabelSection";
 import ChecklistSection from "./ChecklistSection";
@@ -577,6 +578,7 @@ export default function CardDetail(props: Props) {
       view?.focus();
       return;
     }
+    if (handleIconCodeBackspace(e)) return;
     handleMarkdownShortcut(e);
   };
 
@@ -613,6 +615,7 @@ export default function CardDetail(props: Props) {
             type="text"
             value={title()}
             onInput={(e) => {
+              handleIconCodeInput(e);
               const v = e.currentTarget.value;
               setTitle(v);
               if (v.trim() && detailError() === "Card title cannot be empty.") setDetailError(null);

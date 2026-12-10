@@ -22,6 +22,7 @@ import {
   toggleDefaultHighlight,
 } from "./highlights";
 import { canInsertImage, openImagePicker, type EditorHooks } from "./imagePicker";
+import { canInsertStatusIcon, openStatusIconPicker } from "./iconCodes";
 import { linkTarget, openLinkEditor } from "./links";
 import { toBulletList, toOrderedList } from "./lists";
 import { menuNav, navKey } from "./menuNav";
@@ -308,6 +309,7 @@ const insertDropdown = createToolbarDropdown({
   items: [
     commandItem("Footnote", "Insert footnote", ICONS.footnote, "insert-footnote-btn", insertFootnote),
     pickerItem("Image", "Insert image", ICONS.image, "image-menu-trigger", canInsertImage, openImagePicker),
+    pickerItem("Status icon", "Insert status icon", ICONS.statusIcon, "insert-status-icon-btn", canInsertStatusIcon, openStatusIconPicker),
     commandItem("Table", "Insert table", TABLE_ICON, "insert-table-btn", insertTable),
     commandItem("Matrix", "Insert matrix", MATRIX_ICON, "insert-matrix-btn", insertMatrix),
     commandItem("Bullet list", "Bullet list", ICONS.bulletList, "insert-bullet-list-btn", toBulletList),

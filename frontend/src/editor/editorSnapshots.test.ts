@@ -15,6 +15,7 @@ import { closeActiveFloatingPopup } from "../shared/floatingPopup";
 import { openEditorMenu } from "./editorMenu";
 import { openHighlightPicker, openHighlightSwatchPopover } from "./highlights";
 import { openAlertPicker } from "./alerts";
+import { openStatusIconPicker } from "./iconCodes";
 import { hashLuaCode } from "./lua/luaRunner";
 
 beforeAll(() => {
@@ -270,6 +271,13 @@ describe("editor DOM goldens", () => {
     caretAt(view, "careful", 1);
     openAlertPicker(view);
     await golden("alert-picker-change", $(".alert-menu"));
+  });
+
+  it("status icon picker (Insert → Status icon, Accel+K → O)", async () => {
+    const { view } = mount(doc(p(t("plain"))));
+    caretAt(view, "plain", 0, 5);
+    openStatusIconPicker(view);
+    await golden("status-icon-picker", $(".status-icon-menu"));
   });
 
   // --- Table bar and edge tabs -----------------------------------------------

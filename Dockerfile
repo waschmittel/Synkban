@@ -17,6 +17,7 @@ COPY backend/src ./src
 COPY backend/fonts ./fonts
 COPY backend/build.rs ./build.rs
 COPY --from=frontend-build /app/frontend/src/editor/schema.json /app/frontend/src/editor/schema.json
+COPY --from=frontend-build /app/frontend/src/assets/synkban-icons.ttf /app/frontend/src/assets/synkban-icons.ttf
 COPY --from=frontend-build /app/frontend/dist ./static
 RUN cargo build --release
 

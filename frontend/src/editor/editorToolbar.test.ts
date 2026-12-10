@@ -92,13 +92,14 @@ describe("editor toolbar", () => {
     wrap.querySelector<HTMLButtonElement>("button.insert-dropdown")!.click();
     const items = dropdownItems();
     expect(items.map((b) => b.textContent)).toEqual([
-      "Footnote", "Image", "Table", "Matrix", "Bullet list", "Ordered list", "Blockquote", "Alert",
+      "Footnote", "Image", "Status icon", "Table", "Matrix", "Bullet list", "Ordered list", "Blockquote", "Alert",
     ]);
     const disabled = items.filter((b) => b.getAttribute("aria-disabled") === "true").map((b) => b.textContent);
-    expect(disabled).toEqual(["Footnote", "Image", "Bullet list", "Ordered list"]);
+    // In code, icon codes stay text: no Status icon either.
+    expect(disabled).toEqual(["Footnote", "Image", "Status icon", "Bullet list", "Ordered list"]);
     // A disabled item does nothing and keeps the dropdown open.
     items[0].click();
-    expect(dropdownItems()).toHaveLength(8);
+    expect(dropdownItems()).toHaveLength(9);
   });
 
   it("wraps the selection into a list from the Insert dropdown", () => {

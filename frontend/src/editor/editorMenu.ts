@@ -17,6 +17,7 @@
 /// Keys:
 ///
 ///   always            l link (add/edit) · u remove link · i inline code · h highlight · g highlight color · m image · f footnote
+///                     o status icon (picker: 1–8)
 ///                     ↑ ↓ Home End move a highlight, Enter runs it
 ///   outside a table   1/2/3 heading · 0 plain · b code block · e lua block · t table · x matrix · a alert
 ///   inside a list     c … convert between bullet and ordered list
@@ -50,6 +51,7 @@ import {
 import { canInsertImage, hooksOf, openImagePicker } from "./imagePicker";
 import { canHighlight, hasAnyHighlight, openHighlightPicker, toggleDefaultHighlight } from "./highlights";
 import { alertAt, canInsertAlert, openAlertPicker } from "./alerts";
+import { canInsertStatusIcon, openStatusIconPicker } from "./iconCodes";
 import { inEscapableBlock, insertParagraphAbove, insertParagraphBelow } from "./blockEscape";
 import { convertListLabel, enclosingList, toggleListType } from "./lists";
 import {
@@ -194,6 +196,15 @@ const FOOTNOTE_ITEM: Item = {
   command: footnoteMenuCommand,
 };
 
+const STATUS_ICON_ITEM: Item = {
+  label: "Insert status icon…",
+  icon: ICONS.statusIcon,
+  group: 1,
+  hint: "O",
+  match: letter("o"),
+  command: openLater(canInsertStatusIcon, openStatusIconPicker),
+};
+
 const DELETE_FOOTNOTE_ITEM: Item = {
   label: "Delete footnote",
   icon: ICONS.deleteTable,
@@ -283,7 +294,15 @@ const INSERT_ITEMS: Item[] = [
   },
 ];
 
-const BASE_ITEMS: Item[] = [...LINK_ITEMS, CODE_ITEM, HIGHLIGHT_ITEM, HIGHLIGHT_COLOR_ITEM, IMAGE_ITEM, FOOTNOTE_ITEM];
+const BASE_ITEMS: Item[] = [
+  ...LINK_ITEMS,
+  CODE_ITEM,
+  HIGHLIGHT_ITEM,
+  HIGHLIGHT_COLOR_ITEM,
+  IMAGE_ITEM,
+  FOOTNOTE_ITEM,
+  STATUS_ICON_ITEM,
+];
 
 /// The items for the selection's context: table actions inside a table, else
 /// text styles, inserts and the block actions that apply here.

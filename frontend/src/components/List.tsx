@@ -242,6 +242,7 @@ export default function List(props: Props) {
         onAdd={(title) => props.onAddCard(props.list.id, title)}
         valid={(v) => !!parseQuickAdd(v, props.labels).title}
         preview={(v) => <QuickAddPreview text={v} labels={props.labels} />}
+        iconCodes
       />
     </div>
     </Show>

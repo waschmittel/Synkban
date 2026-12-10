@@ -24,6 +24,7 @@ Synkban is a **local-first, keyboard-driven kanban board and structured note-tak
   - [Working with Lists](#working-with-lists)
   - [Adding Cards & Quick-Add Syntax](#adding-cards--quick-add-syntax)
   - [Title Formatting](#title-formatting)
+  - [Status Icons](#status-icons)
   - [Moving & Reordering (Mouse, Keyboard & Touch)](#moving--reordering-mouse-keyboard--touch)
 - [Working Inside a Card](#working-inside-a-card)
   - [Deliberate Saves & Unsaved Changes Guard](#deliberate-saves--unsaved-changes-guard)
@@ -264,6 +265,24 @@ Both **Card** titles and **Label** names support lightweight inline Markdown for
 
 - Wrap text in `**bold**` or `*italic*`, or select text inside the title/label input and press **`Cmd/Ctrl + B`** or **`Cmd/Ctrl + I`**.
 
+### Status Icons
+
+Type a short code in a **Card** title (when adding a card or in the card itself) or in the **Description**, and it turns into a coloured status icon as soon as you type the closing `)`. The codes work like Jira's:
+
+| Type | Get | Type | Get |
+|------|-----|------|-----|
+| `(/)` | ✅ done | `(i)` | ℹ info |
+| `(x)` | ❌ failed | `(?)` | ❓ question |
+| `(+)` | ➕ added | `(!)` | ⚠ warning |
+| `(-)` | ⛔ removed / blocked | `(*)` | ⭐ star |
+
+- **Don't know the codes?** In the description, open **Insert → Status icon** in the toolbar, or press **`Cmd/Ctrl + K`** then **`O`**. The picker lists every icon with its code; click one or press **`1`–`8`**.
+- **Find cards by icon:** codes work in the **Filter Bar** too, so typing `(x)` filters for cards with ❌ in the title or description.
+- A code converts only at the start of a word, so `f(x)` or `a(-)` stay as typed. Codes never convert in code blocks, Lua blocks, or inline code, and pasted text is left alone.
+- Press **`Backspace`** right after a conversion to get the typed code back (in titles, **`Cmd/Ctrl + Z`** works too).
+- The icons are ordinary characters (✅ is the Unicode emoji, so copying works anywhere), drawn by Synkban's own icon font so they look the same on every OS, in the desktop app, in exported PDFs, and in the **Readable Mirror**.
+- List and board titles keep codes as typed text.
+
 ### Moving & Reordering (Mouse, Keyboard & Touch)
 
 Synkban supports three seamless ways to reorder boards, lists, cards, labels, and checklist items:
@@ -305,7 +324,7 @@ A card's **title, labels, due date, description, and checklist** are edited loca
 
 The description area (styled with a subtle warm note background) gives you structured rich text stored cleanly without raw HTML:
 
-- **Toolbar controls:** Bold, Italic, Inline code, **Highlight** (8-color semantic palette), Add or edit link, **Text style** dropdown (showing the active style), **Insert** dropdown (icon + text: **Footnote**, **Image**, **Table**, **Matrix**, **Bullet list**, **Ordered list**, **Blockquote**, **Alert**), Undo, Redo, and **Find in description** (`Cmd/Ctrl + F`). Both dropdowns float cleanly above the card window without clipping and support keyboard navigation (`↑` / `↓` / `Home` / `End`, `Enter`, `Esc`).
+- **Toolbar controls:** Bold, Italic, Inline code, **Highlight** (8-color semantic palette), Add or edit link, **Text style** dropdown (showing the active style), **Insert** dropdown (icon + text: **Footnote**, **Image**, **Status icon**, **Table**, **Matrix**, **Bullet list**, **Ordered list**, **Blockquote**, **Alert**), Undo, Redo, and **Find in description** (`Cmd/Ctrl + F`). Both dropdowns float cleanly above the card window without clipping and support keyboard navigation (`↑` / `↓` / `Home` / `End`, `Enter`, `Esc`).
 - **Text Styles:** **Plain text**, **Code block**, **Lua block**, **Heading 1**, **Heading 2**, **Heading 3** (selectable via the toolbar dropdown, `Ctrl + Shift + 0 / 1 / 2 / 3 / \`, or the Editor Menu).
 - **Markdown typing shortcuts (start of a line):**
   - `# `, `## `, `### ` → Heading 1, 2, 3
@@ -314,6 +333,7 @@ The description area (styled with a subtle warm note background) gives you struc
   - `> ` → Quote
   - ```` ``` ```` → Code block
   - Press `Backspace` immediately after any auto-conversion to undo it back to plain characters.
+- **Status icons (anywhere in the text):** `(/)` ✅, `(x)` ❌, `(+)` ➕, `(-)` ⛔, `(i)` ℹ, `(?)` ❓, `(!)` ⚠, `(*)` ⭐ — see [Status Icons](#status-icons).
 - **Lists & nested lists:** Inside a list, press **`Tab`** / **`Shift + Tab`** (or **`Cmd/Ctrl + ]`** / **`Cmd/Ctrl + [`**) to indent or outdent items; press `Enter` on an empty item to exit the list. Outside lists and tables, `Tab` moves focus to the next control as usual. To convert an existing bullet list to a numbered list (or vice versa), open the Editor Menu (**`Cmd/Ctrl + K`** or right-click) and press **`C`**, choose the other list type from **Insert**, or press **`Ctrl + Shift + 8`** / **`Ctrl + Shift + 9`**. Conversion applies to the whole innermost enclosing list (leaving nested sublists and adjacent lists untouched) and is undoable in one step.
 - **Smart links:**
   - Typing a URL followed by whitespace (`https://…` or `www.…`) automatically creates a clickable link (trailing punctuation stays outside the link).
@@ -322,7 +342,7 @@ The description area (styled with a subtle warm note background) gives you struc
   - Plain click opens the link (new tab in Web Mode, default browser in Desktop Mode). **`Cmd/Ctrl + Click`** edits or removes the link (editing always targets the whole link cleanly rather than splitting it).
 - **Context-sensitive Editor Menu (`Cmd/Ctrl + K` or Right-Click):**
   - Opens right beside your caret (or pointer) without losing your text selection or touch keyboard.
-  - Use **`↑` / `↓` / `Home` / `End` + `Enter`** or press the single-letter/digit shortcut shown next to each item (`L` link, `U` remove link, `I` inline code, `H` toggle highlight, `G` highlight color, `M` insert image, `F` insert or jump footnote, `0` plain, `B` code block, `E` Lua block, `1`–`3` headings, `T` table, `X` matrix, `A` insert/change alert, `C` convert bullet/ordered list when inside a list, plus table actions when inside a table).
+  - Use **`↑` / `↓` / `Home` / `End` + `Enter`** or press the single-letter/digit shortcut shown next to each item (`L` link, `U` remove link, `I` inline code, `H` toggle highlight, `G` highlight color, `M` insert image, `F` insert or jump footnote, `O` status icon, `0` plain, `B` code block, `E` Lua block, `1`–`3` headings, `T` table, `X` matrix, `A` insert/change alert, `C` convert bullet/ordered list when inside a list, plus table actions when inside a table).
 - **Text highlights:**
   - Highlight text in any of 8 theme-aware colors (**Yellow**, **Orange**, **Red**, **Pink**, **Purple**, **Blue**, **Green**, **Gray**).
   - **Toolbar split button:** click the left half to highlight in the **last used color** (default Yellow) — or to remove the highlight when highlighted text is selected or the cursor is inside a highlighted span. Click the right chevron to open a compact color-swatch popover (swatches + clear button, no labels or shortcuts).
