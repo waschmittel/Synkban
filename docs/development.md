@@ -2,11 +2,13 @@
 
 ## Prerequisites
 
-| Tool                              | Version | Purpose                                |
-| --------------------------------- | ------- | -------------------------------------- |
-| [Rust](https://rustup.rs/)        | 1.70+   | Backend compilation                    |
-| [Node.js](https://nodejs.org/)    | 18+     | Frontend build                         |
-| [Docker](https://www.docker.com/) | any     | Optional, for containerized deployment |
+| Tool                              | Version                                   | Purpose                                         |
+| --------------------------------- | ----------------------------------------- | ----------------------------------------------- |
+| [Rust](https://rustup.rs/)        | pinned in `rust-toolchain.toml` (1.100.1) | Backend; rustup installs it on first use        |
+| [Node.js](https://nodejs.org/)    | 26                                        | Frontend build, Electron                        |
+| [pnpm](https://pnpm.io/)          | 12                                        | Package manager (frontend, electron)            |
+| [Docker](https://www.docker.com/) | any                                       | Optional, for containerized deployment          |
+| poppler (`pdftoppm`), ffmpeg      | any                                       | Optional, for `generate-screenshots.sh` / `record-demo.sh` |
 
 ## Setup
 
@@ -39,95 +41,104 @@ Open <http://localhost:3000>. The Vite dev server proxies all `/api` requests to
 ## Build
 
 ```bash
-./build.sh
+./build.sh                # frontend, backend (assets embedded), then Playwright e2e
+./build.sh --skip-tests   # same without e2e
+./build.sh --desktop      # Electron app → electron/dist/
+./run.sh                  # build (no e2e), start the server, open the browser
 ```
 
-This script:
+`build.sh`:
 
 1. Builds the frontend (`pnpm install && pnpm run build` → `frontend/dist/`)
 2. Copies `frontend/dist/` → `backend/static/`
 3. Compiles the backend in release mode, embedding static files into the binary
+4. Runs the e2e suite (unless `--skip-tests`)
 
 Output: `backend/target/release/synkban` — a single binary you can copy anywhere and run.
 
 ## API Reference
 
-Base URL: `/api`
+Base URL: `/api`. Request and response types are generated from `backend/src/models.rs` into `frontend/src/shared/generated/api.ts` (ADR-0037); read the shapes there.
 
-### Settings & Readable Mirror
+### Settings, drafts & Readable Mirror
 
-| Method | Path        | Body                                                                                          | Response           | Description                                                                                                                                                                                             |
-| ------ | ----------- | --------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/settings` | —                                                                                             | `SettingsResponse` | Settings from `~/.config/synkban/synkban.toml` + effective/default data dir (plus Desktop-only `mirror_dir`, `mirror_schedule`, `mirror_status`). `last_board_id` self-heals if deleted/archived.       |
-| PUT    | `/settings` | `{ startup_view?, theme?, last_board_id?, data_dir?, mirror_dir?, mirror_schedule? }`         | `SettingsResponse` | Writes config. `last_board_id`/`data_dir`/`mirror_dir` are double-Option (`null` clears/reverts). Mirror fields are rejected (`400`) in Web Mode and overlap-validated in Desktop Mode. `data_dir` change needs restart. |
-| POST   | `/mirror/run` | —                                                                                           | `MirrorStatus`     | Desktop Mode only (`400` in Web Mode). Runs the configured Readable Mirror immediately and updates `mirror-state.json`.                                                                                   |
+| Method | Path                | Body                                                                                  | Response           | Description |
+| ------ | ------------------- | ------------------------------------------------------------------------------------- | ------------------ | ----------- |
+| GET    | `/settings`         | —                                                                                     | `SettingsResponse` | Settings from `~/.config/synkban/synkban.toml` + effective/default data dir (plus Desktop-only `mirror_dir`, `mirror_schedule`, `mirror_status`). `last_board_id` self-heals if deleted/archived. |
+| PUT    | `/settings`         | `{ startup_view?, theme?, last_board_id?, data_dir?, mirror_dir?, mirror_schedule? }` | `SettingsResponse` | Writes config. `last_board_id`/`data_dir`/`mirror_dir` are double-Option (`null` clears/reverts, absent leaves unchanged). Mirror fields are rejected (`400`) in Web Mode and overlap-validated in Desktop Mode. `data_dir` change needs restart. |
+| POST   | `/mirror/run`       | —                                                                                     | `MirrorStatus`     | Desktop Mode only (`400` in Web Mode). Runs the configured Readable Mirror immediately and updates `mirror-state.json`. |
+| GET    | `/draft`            | —                                                                                     | `Draft \| null`    | The one crash draft of the open card (config dir, ADR-0024). |
+| PUT    | `/draft/:card_id`   | `{ board_id, base, draft, saved_at }`                                                 | 204                | Replaces the draft (`400` for unsafe ids / non-objects). |
+| DELETE | `/draft/:card_id`   | —                                                                                     | 204                | Deletes the draft only if it is that card's. |
 
-### Change polling
+### Change polling & data-tree health
 
-| Method | Path       | Response            | Description                                                                                                                                                                   |
-| ------ | ---------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/changes`  | `{ mtime: number }`        | Newest file mtime in `DATA_DIR`. The UI polls this every 15 s and only refetches the board when it changes — so external edits (rsync, Syncthing, etc.) flow through cheaply. |
-| GET    | `/warnings` | `{ warnings: string[] }`   | Data-integrity warnings — relative paths of corrupt/unreadable JSON files the walker skipped. Polled alongside `/changes` and surfaced in a dismissible banner. |
+| Method | Path        | Response                                  | Description |
+| ------ | ----------- | ----------------------------------------- | ----------- |
+| GET    | `/changes`  | `{ mtime: number }`                       | Newest file mtime in `DATA_DIR`. The UI polls this every 15 s and only refetches when it changes — so external edits (rsync, Syncthing, etc.) flow through cheaply. |
+| GET    | `/warnings` | `{ warnings: { kind, path, message }[] }` | Everything in the data tree the app can't use (ADR-0040): `kind` ∈ `unreadable`, `hidden`, `conflict`, `leftover`, `unexpected`; `path` relative to `DATA_DIR`, `/`-separated, dirs end in `/`. Refreshed on every `/changes` change and shown grouped in `WarningBanner`. |
+| POST   | `/cleanup`  | `{ removed: number }`                     | Deletes exactly the `leftover` entries (past the 5-minute grace); never conflicts, hidden, unexpected or unreadable entries. |
 
 ### Boards
 
-| Method | Path              | Body                            | Response      | Description                                                      |
-| ------ | ----------------- | ------------------------------- | ------------- | ---------------------------------------------------------------- |
-| GET    | `/boards`         | —                               | `Board[]`     | List active boards (sorted by `position` then `created_at` desc) |
-| GET    | `/boards/archive` | —                               | `Board[]`     | List archived boards                                             |
-| POST   | `/boards`         | `{ title }`                     | `Board` (201) | Create board                                                     |
-| GET    | `/boards/:id`     | —                               | `BoardDetail` | Board with nested lists, cards, and labels                       |
-| PUT    | `/boards/:id`     | `{ title?, color?, archived? }` | `Board`       | Update fields. Archiving must precede deletion.                  |
-| PUT    | `/boards/order`   | `{ ids: string[] }`             | 204           | Renumber active boards 1.0, 2.0, … in the given order            |
-| DELETE | `/boards/:id`     | —                               | 204           | Permanently delete (rejected with 400 if not archived)           |
+| Method | Path                     | Body                                        | Response      | Description |
+| ------ | ------------------------ | ------------------------------------------- | ------------- | ----------- |
+| GET    | `/boards?today=YYYY-MM-DD` | —                                         | `Board[]`     | Active boards (by `position`) with `stats` `{ cards, overdue, edited_at }`; `overdue` counts due dates before `today`. |
+| GET    | `/boards/archive`        | —                                           | `Board[]`     | Archived boards |
+| POST   | `/boards`                | `{ title }`                                 | `Board` (201) | Create board |
+| GET    | `/boards/:id`            | —                                           | `BoardDetail` | Board with nested lists, cards, and labels |
+| PUT    | `/boards/:id`            | `{ title?, color?, archived?, mode? }`      | `Board`       | `color` `#RRGGBB` or `null` to clear; `mode` ∈ `kanban`, `notes`. Archiving must precede deletion. |
+| PUT    | `/boards/order`          | `{ ids: string[] }`                         | 204           | Renumber active boards 1.0, 2.0, … in the given order |
+| DELETE | `/boards/:id`            | —                                           | 204           | Permanently delete (`400` if not archived) |
+| GET    | `/boards/:board_id/archive` | —                                        | `Card[]`      | Archived cards on a board, newest archival first |
 
 ### Labels
 
-| Method | Path                             | Body                        | Response      | Description                                                                                             |
-| ------ | -------------------------------- | --------------------------- | ------------- | ------------------------------------------------------------------------------------------------------- |
-| POST   | `/boards/:board_id/labels`       | `{ name, color? }`          | `Label` (201) | Create label (color `#RRGGBB` optional, auto-assigned from 12-color pastel palette when omitted; 200 if same-named label exists) |
-| PUT    | `/labels/:id`                    | `{ name?, color?, merge? }` | `Label`       | Rename and/or change label color (`#RRGGBB`); renaming onto another label requires `merge: true` (409 otherwise) |
-| PUT    | `/boards/:board_id/labels/order` | `{ ids: string[] }`         | 204           | Reorder labels on the board                                                                             |
-| DELETE | `/labels/:id`                    | —                           | 204           | Delete label                                                                                            |
+| Method | Path                             | Body                        | Response      | Description |
+| ------ | -------------------------------- | --------------------------- | ------------- | ----------- |
+| POST   | `/boards/:board_id/labels`       | `{ name, color? }`          | `Label` (201) | Create label (`#RRGGBB` optional, auto-assigned pastel when omitted); a same-named label (case/space/dash-insensitive) is returned instead (200) |
+| PUT    | `/labels/:id`                    | `{ name?, color?, merge? }` | `Label`       | Rename and/or recolour; renaming onto another label needs `merge: true` (`409` otherwise), then merges into it and returns the survivor |
+| PUT    | `/boards/:board_id/labels/order` | `{ ids: string[] }`         | 204           | Reorder labels (unlisted ids keep relative order at the end) |
+| DELETE | `/labels/:id`                    | —                           | 204           | Delete label |
 
 ### Lists
 
-| Method | Path                      | Body                    | Response     | Description                                |
-| ------ | ------------------------- | ----------------------- | ------------ | ------------------------------------------ |
-| POST   | `/boards/:board_id/lists` | `{ title }`             | `List` (201) | Add list to board                          |
-| PUT    | `/lists/:id`              | `{ title?, position? }` | `List`       | Update title and/or position               |
-| DELETE | `/lists/:id`              | —                       | 204          | Delete list (archives any contained cards) |
+| Method | Path                      | Body                                | Response     | Description |
+| ------ | ------------------------- | ----------------------------------- | ------------ | ----------- |
+| POST   | `/boards/:board_id/lists` | `{ title }`                         | `List` (201) | Add list to board |
+| PUT    | `/lists/:id`              | `{ title?, position?, collapsed? }` | `List`       | Update title, position, and/or collapsed state |
+| DELETE | `/lists/:id`              | —                                   | 204          | Delete list, archiving its cards as orphans (`409` when its folder holds files Synkban doesn't manage, e.g. conflict copies) |
 
 ### Cards
 
-| Method | Path                        | Body                                                                              | Response     | Description                                                                                                                                                                        |
-| ------ | --------------------------- | --------------------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/boards/:board_id/archive` | —                                                                                 | `Card[]`     | List archived cards on a board                                                                                                                                                     |
-| POST   | `/lists/:list_id/cards`     | `{ title }`                                                                       | `Card` (201) | Add card to list                                                                                                                                                                   |
-| PUT    | `/cards/:id`                | `{ title?, description?, position?, list_id?, label_ids?, archived?, due_date?, checklist? }` | `Card`       | Update card fields. Set `list_id` to move; `due_date` accepts `null` to clear, omitted to leave unchanged; `checklist` replaces the whole array. Restoring an orphaned card (whose list was deleted) requires `list_id`. |
-| DELETE | `/cards/:id`                | —                                                                                 | 204          | Permanently delete card (rejected with 400 if not archived)                                                                                                                        |
+| Method | Path                    | Body                                                                                          | Response     | Description |
+| ------ | ----------------------- | --------------------------------------------------------------------------------------------- | ------------ | ----------- |
+| POST   | `/lists/:list_id/cards` | `{ title, label_ids?, due_date? }`                                                            | `Card` (201) | Add card (unknown/duplicate `label_ids` pruned) |
+| PUT    | `/cards/:id`            | `{ title?, description?, position?, list_id?, label_ids?, archived?, due_date?, checklist? }` | `Card`       | Set `list_id` to move; `description` validated against `schema.json`; `due_date` `null` clears; `checklist` replaces the array (unique non-empty ids, non-empty text). Restoring an orphaned card requires `list_id`. |
+| DELETE | `/cards/:id`            | —                                                                                             | 204          | Permanently delete (`400` if not archived) |
+| GET    | `/cards/:id/history`    | —                                                                                             | `CardHistory` | `{ current, entries }`, newest first, ≤ 100 |
+| GET    | `/cards/:id/pdf`        | —                                                                                             | PDF          | PDF/A-2u export, `Content-Disposition: attachment`, filename from the title |
 
 ### Attachments
 
-| Method | Path                                        | Body                                        | Response           | Description                                       |
-| ------ | ------------------------------------------- | ------------------------------------------- | ------------------ | ------------------------------------------------- |
-| POST   | `/cards/:card_id/attachments?filename=…`    | raw bytes (`Content-Type` header preserved) | `Attachment` (201) | Upload an attachment (max 50 MB, 413 on overflow) |
-| GET    | `/cards/:card_id/attachments/:att_id`       | —                                           | binary             | Download (sets `Content-Disposition: attachment`) |
-| GET    | `/cards/:card_id/attachments/:att_id/thumb` | —                                           | JPEG               | Thumbnail (404 for non-image attachments)         |
-| DELETE | `/cards/:card_id/attachments/:att_id`       | —                                           | 204                | Remove attachment + thumbnail                     |
-
-### Types
-
-Request and response types are generated from `backend/src/models.rs` into `frontend/src/shared/generated/api.ts` (ADR-0037); read them there.
+| Method | Path                                        | Body                                        | Response           | Description |
+| ------ | ------------------------------------------- | ------------------------------------------- | ------------------ | ----------- |
+| POST   | `/cards/:card_id/attachments?filename=…`    | raw bytes (`Content-Type` header preserved) | `Attachment` (201) | Upload (max 50 MB, `413` on overflow; filename sanitized to a non-empty basename) |
+| POST   | `/cards/:card_id/attachments/copy`          | `{ from_card, att_id }`                     | `Attachment` (201) | Copy another card's attachment |
+| GET    | `/cards/:card_id/attachments/:att_id`       | —                                           | binary             | Download (RFC 5987 `Content-Disposition: attachment`) |
+| GET    | `/cards/:card_id/attachments/:att_id/thumb` | —                                           | JPEG               | Thumbnail (`404` for non-image attachments) |
+| DELETE | `/cards/:card_id/attachments/:att_id`       | —                                           | 204                | Remove attachment + thumbnail; strips inline references from the description |
 
 ### Error responses
 
 ```json
-{ "error": "Board not found" }
+{ "error": "card title must not be empty" }
 ```
 
-- `400` — bad request (validation: malformed date, deleting a non-archived board/card, restoring an orphaned card without `list_id`)
+- `400` — a request field broke its rule (parsed into `fields.rs` types at extraction; the first broken field in body order wins and precedes any `404`, ADR-0038), or the action isn't allowed (deleting a non-archived board/card, restoring an orphan without `list_id`)
+- `403` — Host/Origin guard (ADR-0034) or missing Desktop token
 - `404` — resource not found
+- `409` — label rename onto an existing name without `merge`; list folder holds unmanaged files
 - `413` — attachment exceeds 50 MB
 - `500` — IO error (disk full, permissions, etc.)
 
@@ -140,79 +151,65 @@ tc/
 │   ├── src/
 │   │   ├── main.rs                   # Thin entry point + `synkban export` CLI subcommand
 │   │   ├── lib.rs                    # Server setup (web + desktop modes + mirror scheduler), routes, token auth, embedded static serving
-│   │   ├── mirror/                   # Readable Mirror HTML exporter, manifest, canonical path guards, Desktop status
-│   │   ├── models.rs                 # Data structs + request/response types
+│   │   ├── guard.rs                  # Host/Origin guard against cross-site requests and DNS rebinding (ADR-0034)
+│   │   ├── config.rs                 # synkban.toml settings, config dir (SYNKBAN_CONFIG_DIR)
+│   │   ├── drafts.rs                 # Crash draft of the open card (ADR-0024)
+│   │   ├── models.rs                 # Data structs + API DTOs (ts-rs in tests)
+│   │   ├── fields.rs                 # Validated request field types (ADR-0038)
 │   │   ├── errors.rs                 # AppError → HTTP error responses
-│   │   ├── store/                    # File-based JSON storage layer (modular)
-│   │   │   ├── mod.rs                # Re-exports the flat public API + collect_warnings
-│   │   │   ├── paths.rs              # Path helpers (no I/O)
-│   │   │   ├── io.rs                 # JSON read/write, file-op + warning tracking, timestamps, mtime walk
-│   │   │   ├── walk.rs              # The only fs::read_dir walker over the boards/ tree
+│   │   ├── schema.rs                 # Description validator driven by frontend/src/editor/schema.json
+│   │   ├── doc/                      # Typed, lenient description read model shared by PDF and mirror (ADR-0036)
+│   │   ├── pdf.rs, pdf/              # PDF/A export: layout engine, card sections, per-content renderers, fonts (ADR-0012)
+│   │   ├── mirror/                   # Readable Mirror HTML exporter, manifest, canonical path guards, Desktop status (ADR-0035)
+│   │   ├── icon_font.rs, icon_font/  # Synkban Icons COLRv0 font, generated from design.rs by a golden test (ADR-0041)
+│   │   ├── golden.rs                 # Golden-file assertions (UPDATE_GOLDEN=1)
+│   │   ├── ts_bindings.rs            # Exports API types to frontend/src/shared/generated/api.ts (ADR-0037)
+│   │   ├── store/                    # The only data I/O (ADR-0001)
+│   │   │   ├── mod.rs                # Re-exports the flat public API
+│   │   │   ├── paths.rs              # Path helpers + check_id (no I/O)
+│   │   │   ├── io.rs                 # JSON read/write, atomic writes, file-op tracking, mtime walk
+│   │   │   ├── walk.rs               # The only enumerator of boards/lists/card files
+│   │   │   ├── names.rs              # Pure entry-name rules: ids, conflict copies, noise, temp files
+│   │   │   ├── health.rs             # GET /api/warnings scan (typed data-tree warnings)
 │   │   │   ├── boards.rs             # Board CRUD + BoardFile (on-disk shape)
 │   │   │   ├── labels.rs             # Label CRUD (stored inside board.json)
 │   │   │   ├── lists.rs              # List CRUD (delete archives contained cards)
-│   │   │   ├── cards.rs              # Card CRUD, archive/orphan logic
-│   │   │   ├── card_index.rs        # Card-location lookup across the tree
+│   │   │   ├── cards.rs              # Card CRUD, history, archive/orphan logic
+│   │   │   ├── card_index.rs         # Cached card-location lookup
 │   │   │   ├── attachments.rs        # Attachment binaries + thumbnails + sidecar metadata
+│   │   │   ├── image_refs.rs         # Inline image references in descriptions (ADR-0020)
 │   │   │   ├── mirror_snapshot.rs    # Read-only workspace snapshot for Readable Mirror
-│   │   │   └── gc.rs                 # Startup reconcile/GC for attachment storage
-│   │   └── handlers/
-│   │       ├── mod.rs
-│   │       ├── boards.rs             # Board + change-poll + archive handlers
-│   │       ├── labels.rs             # Label handlers
-│   │       ├── lists.rs              # List handlers
-│   │       ├── cards.rs              # Card + attachment handlers
+│   │   │   └── gc.rs                 # Garbage plan: startup reconcile, POST /api/cleanup, leftover warnings
+│   │   └── handlers/                 # Thin: extract, call store, return JSON
+│   │       ├── boards.rs             # Boards, change poll, warnings, cleanup, archive
+│   │       ├── labels.rs, lists.rs   # Label and list handlers
+│   │       ├── cards.rs              # Cards, history, PDF, attachments
+│   │       ├── drafts.rs             # Crash draft
 │   │       ├── mirror.rs             # Desktop-only POST /api/mirror/run
-│   │       └── settings.rs           # Settings GET/PUT handlers
-│   ├── tests/integration.rs          # Actix integration tests (HTTP-level)
+│   │       └── settings.rs           # Settings GET/PUT
+│   ├── tests/                        # integration.rs (HTTP-level), keep_alive.rs, golden/ (PDF + mirror goldens)
 │   └── static/                       # (gitignored) frontend build output copied here before cargo build
 │
 ├── frontend/
 │   ├── package.json                  # Node dependencies (SolidJS, ProseMirror, Vite)
 │   ├── vite.config.ts                # Vite config: port 3000, proxy /api → :8080
 │   ├── vitest.config.ts              # Vitest config (node default, jsdom per-test via directive)
-│   ├── tsconfig.json                 # TypeScript strict mode, SolidJS JSX
-│   ├── index.html                    # HTML entry point
+│   ├── playwright.config.ts          # e2e: release binary on :8091 (+ :8092–8094 for settings, drafts, warnings)
+│   ├── playwright.screenshots.config.ts, screenshots/  # docs/images/ generator (generate-screenshots.sh)
+│   ├── playwright.demo.config.ts, demo/                # demo.gif recording (record-demo.sh)
+│   ├── e2e/                          # Playwright end-to-end tests (ADR-0018)
 │   └── src/
 │       ├── index.tsx                 # App bootstrap, router setup, Electron detection
 │       ├── App.tsx                   # Layout shell (header + content + label drawer trigger)
 │       ├── LabelDrawerContext.tsx    # Label-drawer open/close state
-│       ├── BoardHeaderContext.tsx    # Header board title + inline rename state
-│       ├── shared/                   # Cross-cutting: api.ts (only backend access), types.ts (re-exports generated/api.ts), platform, shortcuts, focus/dialog/overlay primitives, network tolerance, settings/theme, colours, drag
-│       │   ├── api.ts                # Typed fetch wrapper for all API endpoints
-│       │   ├── types.ts              # Re-exports generated API types + frontend-only Draft
-│       │   ├── generated/api.ts      # API DTO types generated from models.rs (ts-rs, ADR-0037)
-│       │   ├── boardInput.ts         # isInInput guard (skip shortcuts inside inputs/modals)
-│       │   ├── shortcutRouter.ts     # Global keyboard shortcut dispatch
-│       │   ├── mdInput.ts            # **bold**/*italic* Ctrl+B/I shortcut helper
-│       │   ├── changePoller.ts       # mtime poll protocol (Home + Board)
-│       │   ├── networkTolerant.ts    # Resource fetchers that keep data across outages
-│       │   ├── storeResource.ts      # createResource in a store, reconciled by id
-│       │   ├── focusTrap.ts          # Dialog focus containment
-│       │   ├── dialogKeys.ts         # Capture-phase dialog key-ownership stack
-│       │   ├── overlayLayers.ts      # Overlay stacking registry & open notifications
-│       │   ├── modalDialog.ts        # Top-layer <dialog>.showModal() + focusTrap wrapper
-│       │   ├── floatingPopup.ts      # Top-layer popover="manual" positioning & dismissal
-│       │   ├── rovingFocus.ts        # ↑↓ roving focus helper
-│       │   ├── touchDrag.ts          # Touch drag-and-drop support
-│       │   └── confirm.tsx           # Imperative confirm() helper
-│       ├── editor/                   # ProseMirror description editor (schema.json shared with backend/src/schema.rs)
-│       │   ├── proseEditor.ts        # createCardEditor() and plugins
-│       │   ├── schema.json/.ts       # Document schema
-│       │   ├── editorMenu.ts, editorToolbar.ts, editorSearch.ts, lists.ts, links.ts, autolink.ts, tables.ts, footnotes.ts, highlights.ts, alerts.ts, …
-│       │   ├── __snapshots__/        # Editor DOM goldens (editorSnapshots.test.ts)
-│       │   └── lua/                  # Runnable Lua blocks
-│       │       ├── luaBlock.ts       # ProseMirror NodeView, Run/Clear controls, and shortcuts
-│       │       ├── luaSyntax.ts      # Lua tokenizer, syntax decorations, and autocomplete popup
-│       │       ├── luaEval.ts        # Sandboxed wasmoon factory helper + FNV-1a code hash
-│       │       ├── luaRunner.ts      # 1.5s timeout worker manager + Node test fallback
-│       │       └── luaWorker.ts      # Module Web Worker running Lua 5.4 WASM
-│       ├── card/                     # Card detail logic: content/draft, checklist, due dates, history diff, file drop, image refs
-│       ├── home/                     # Home-only helpers: grid navigation, latest-wins order queue
+│       ├── BoardHeaderContext.tsx    # Header board title, inline rename, page actions
+│       ├── assets/                   # synkban-icons.ttf (generated, ADR-0041)
 │       ├── pages/
 │       │   ├── Home.tsx              # Board grid: create / archive / restore / reorder
-│       │   └── Board.tsx             # Board view coordinator
+│       │   └── Board.tsx             # Board view coordinator (Kanban or Notes mode)
 │       ├── board/                    # Board.tsx primitives (create… hooks) and board-only logic
+│       │   ├── boardStore.ts         # The open board as a store; writes apply responses (ADR-0039)
+│       │   ├── boardUpdates.ts       # Pure helpers applying responses to a BoardDetail
 │       │   ├── notesSelection.ts     # Mode, Notes tab/card selection, pane leave guards
 │       │   ├── boardFilter.ts        # Filter state + filtered lists
 │       │   ├── boardCycling.ts       # All boards (dock) + `,`/`.` cycling
@@ -222,47 +219,67 @@ tc/
 │       │   ├── labelActions.ts       # Label drawer writes (merge confirm)
 │       │   ├── listDrag.ts           # List drag placeholder + drop position
 │       │   ├── neighborCard.ts       # Card focused after archiving
-│       │   ├── boardStore.ts         # The open board as a store; writes apply responses
-│       │   ├── boardUpdates.ts       # Pure helpers applying responses to a BoardDetail
 │       │   ├── positions.ts          # Fractional indexing math
 │       │   ├── filter.ts             # Card-filter predicate
-│       │   ├── focusRestoration.ts   # Card focus after moves, adds, archives, polls
+│       │   ├── focusRestoration.ts   # Card focus after moves, adds, archives, polls (ADR-0010)
 │       │   └── boardView.ts, notesView.ts, listFocus.ts, quickAdd.ts
+│       ├── card/                     # Card detail logic: content/draft, checklist, due dates, history diff, file drop, image refs
+│       ├── home/                     # Home-only helpers: gridNav, latestQueue
 │       ├── components/
-│       │   ├── AddForm.tsx           # Reusable inline add form with auto-focus
-│       │   ├── Card.tsx              # Draggable card with click-to-open (also exports renderTitle)
-│       │   ├── List.tsx              # List column: cards, drag-drop, add card form
-│       │   ├── CardDetail.tsx        # Card edit modal (composes the sections below)
-│       │   ├── CardLabelSection.tsx  #   – assigned chips + picker
-│       │   ├── DueDateSection.tsx    #   – ISO date input + native picker
-│       │   ├── ChecklistSection.tsx  #   – flat checklist (persisted on card Save)
-│       │   ├── AttachmentsSection.tsx #  – attachments list + upload
-│       │   ├── ImagePreviewOverlay.tsx # – lightbox for image attachments
-│       │   ├── UnsavedDialog.tsx     #   – Save/Discard/Cancel guard
-│       │   ├── LabelDrawer.tsx       # Right-side label CRUD drawer
-│       │   ├── ArchivePanel.tsx      # Shared archived-cards/boards modal (restore/delete)
-│       │   ├── FilterBar.tsx         # Card filter (text + label chips)
-│       │   ├── BoardColorPicker.tsx  # Header color button + grid dropdown
-│       │   ├── BoardHeaderControls.tsx # Title-bar view switch, filter, archive, colour
-│       │   ├── BoardLoadError.tsx    # Not found vs. unreachable board screen
-│       │   ├── BoardDock.tsx         # Board switcher dots
-│       │   ├── ConfirmDialog.tsx     # Reusable confirm/cancel dialog
-│       │   ├── WarningBanner.tsx     # Data-integrity warning banner
-│       │   └── ShortcutHelp.tsx      # ? help modal
+│       │   ├── Card.tsx, List.tsx, AddForm.tsx, QuickAddPreview.tsx, RenameInput.tsx
+│       │   ├── NotesView.tsx         # Notes mode: List Tabs, master list, CardDetail pane (ADR-0022)
+│       │   ├── CardDetail.tsx        # Card modal / Notes pane (composes the sections below)
+│       │   ├── DetailRow.tsx, CardLabelSection.tsx, DueDateSection.tsx, DuePicker.tsx, ChecklistSection.tsx, AttachmentsSection.tsx
+│       │   ├── EditorSearchBar.tsx   # Find & replace bar in the description (ADR-0029)
+│       │   ├── HistoryDialog.tsx, ExportPdfDialog.tsx, ImagePreviewOverlay.tsx, UnsavedDialog.tsx, ConfirmDialog.tsx
+│       │   ├── LabelDrawer.tsx       # Right-side label drawer
+│       │   ├── ArchivePanel.tsx      # Archived cards/boards (restore/delete)
+│       │   ├── FilterBar.tsx         # Text, due-date range and label filter
+│       │   ├── BoardHeaderControls.tsx, BoardColorPicker.tsx, BoardDock.tsx, BoardLoadError.tsx
+│       │   ├── SettingsDialog.tsx    # Appearance, startup view, data folder, Readable Mirror
+│       │   ├── NetworkBanner.tsx     # Server unreachable / reconnect (ADR-0026)
+│       │   ├── WarningBanner.tsx     # Data-tree warnings grouped by kind, Clean up for leftovers
+│       │   └── ShortcutHelp.tsx      # ? help dialog
+│       ├── editor/                   # ProseMirror description editor (schema.json shared with backend/src/schema.rs)
+│       │   ├── proseEditor.ts        # createCardEditor() and plugins
+│       │   ├── schema.json, schema.ts
+│       │   ├── editorMenu.ts, editorToolbar.ts, popupMenu.ts, menuNav.ts, textStyles.ts, editorSearch.ts, lists.ts, links.ts, autolink.ts, tables.ts, tableBar.ts, footnotes.ts, highlights.ts, alerts.ts, iconCodes.ts (status-icon input rule + picker), imagePicker.ts, pasteImages.ts, …
+│       │   ├── __snapshots__/        # Editor DOM goldens (editorSnapshots.test.ts)
+│       │   └── lua/                  # Runnable Lua blocks (ADR-0028)
+│       │       ├── luaBlock.ts       # ProseMirror NodeView, Run/Clear controls, and shortcuts
+│       │       ├── luaSyntax.ts, luaCompletionPopup.ts  # Tokenizer, syntax decorations, autocomplete
+│       │       ├── luaEval.ts        # Sandboxed wasmoon factory helper + FNV-1a code hash
+│       │       ├── luaRunner.ts      # 1.5s timeout worker manager + Node test fallback
+│       │       └── luaWorker.ts      # Module Web Worker running Lua 5.4 WASM
+│       ├── shared/                   # Cross-cutting modules
+│       │   ├── api.ts                # The only backend access (ApiError, reportActionError, …)
+│       │   ├── types.ts              # Re-exports generated API types + frontend-only Draft
+│       │   ├── generated/api.ts      # API DTO types generated from models.rs (never hand-edited)
+│       │   ├── platform.ts           # Accelerator key per platform (ADR-0008)
+│       │   ├── shortcutRouter.ts, boardInput.ts, rovingFocus.ts, mdInput.ts
+│       │   ├── focusTrap.ts, dialogKeys.ts, overlayLayers.ts, modalDialog.ts, floatingPopup.ts  # Dialogs and overlays (ADR-0009, ADR-0033)
+│       │   ├── changePoller.ts, networkTolerant.ts  # Polling and outage tolerance (ADR-0026)
+│       │   ├── storeResource.ts      # createResource in a store, reconciled by id
+│       │   ├── settings.ts, theme.ts, colorContrast.ts
+│       │   ├── iconCodes.ts          # Icon codes → status icons; plain-input handlers (titles, Filter Bar)
+│       │   ├── warnings.ts           # Warning grouping + session dismissal
+│       │   ├── touchDrag.ts, dragTypes.ts, reorder.ts
+│       │   └── timeAgo.ts, confirm.tsx
 │       ├── *.test.ts                 # Vitest unit tests, next to their module
-│       └── styles/
-│           └── app.css               # All styles: layout, cards, modal, drawer, ProseMirror editor
+│       └── styles/app.css            # All styles
 │
 ├── electron/
 │   ├── main.js                       # Electron main process (spawns Rust binary with token auth)
+│   ├── preload.js, window-state.js   # Renderer bridge; window geometry restore (ADR-0019)
 │   └── package.json                  # electron-builder config + extraResources
 │
-├── frontend/e2e/                     # Playwright end-to-end tests (boots release binary on :8091)
-├── build.sh                          # Production build (web by default; `--desktop` packages Electron)
-├── docker-build.sh                   # Docker image build helper
-├── Dockerfile                        # Multi-stage: node → rust → debian-slim
-├── .github/workflows/release.yml     # macOS/Linux/Windows release workflow (triggered by v* tags)
-└── .gitignore
+├── docs/                             # User guide, technical reference, ADRs, images, export examples
+├── site/                             # Static website (site/build.sh assembles it)
+├── build.sh, run.sh                  # Build (web by default; `--desktop` packages Electron); build + run
+├── generate-screenshots.sh, record-demo.sh  # docs/images/*.png and demo.gif
+├── docker-build.sh, Dockerfile       # Multi-stage: node → rust → debian-slim
+├── rust-toolchain.toml               # Pinned Rust toolchain
+└── .github/workflows/                # ci.yml (fmt + clippy), release.yml (v* tags), pages.yml (site)
 ```
 
 ## Architecture Notes
@@ -329,6 +346,8 @@ data/
 
 Attachments are NOT stored in the card JSON. Each upload is a file trio (binary + optional thumbnail + `.json` sidecar); card responses populate `attachments` from the sidecars. A startup reconcile/GC (`store/gc.rs`) migrates legacy embedded metadata and drops orphaned/partial files (guarded by a 5-minute mtime grace window so in-flight syncs aren't mistaken for garbage).
 
+Only `{id}.json` / `{id}/` entries holding that id are data (`store/names.rs`); anything else — conflict copies, strays — is reported by `GET /api/warnings`, never loaded (ADR-0040).
+
 Empty parent directories (`lists/`, `archived_cards/`, `attachments/`, etc.) are cleaned up automatically when their last child is removed.
 
 ### board.json
@@ -341,7 +360,8 @@ Empty parent directories (`lists/`, `archived_cards/`, `attachments/`, etc.) are
   "labels": [{ "id": "uuid", "name": "Bug", "color": "#ffb3b3" }],
   "color": "#0079bf",
   "archived": false,
-  "position": 1.0
+  "position": 1.0,
+  "mode": "kanban"
 }
 ```
 
@@ -353,7 +373,8 @@ Empty parent directories (`lists/`, `archived_cards/`, `attachments/`, etc.) are
   "board_id": "uuid",
   "title": "To Do",
   "position": 1.0,
-  "created_at": "2026-05-13 14:08:21"
+  "created_at": "2026-05-13 14:08:21",
+  "collapsed": false
 }
 ```
 
@@ -370,11 +391,12 @@ Empty parent directories (`lists/`, `archived_cards/`, `attachments/`, etc.) are
   "label_ids": ["uuid", "uuid"],
   "archived": false,
   "due_date": "2026-06-15",
-  "checklist": [{ "id": "uuid", "text": "Step one", "done": false }]
+  "checklist": [{ "id": "uuid", "text": "Step one", "done": false }],
+  "history": [{ "at": "2026-05-12 09:30:00", "title": "Old title", "description": "", "label_ids": [], "due_date": null, "checklist": [], "attachments": [] }]
 }
 ```
 
-The `description` field stores a ProseMirror document as a JSON string. Empty descriptions are stored as `""`. ProseMirror is safe by design — it uses a schema-constrained document model, not raw HTML. `attachments` and `description_text` are **not** on disk in the card file — attachments come from their sidecars, `description_text` is derived from `description` at read time.
+The `description` field stores a ProseMirror document as a JSON string. Empty descriptions are stored as `""`. ProseMirror is safe by design — it uses a schema-constrained document model, not raw HTML. `history` holds the last 100 saved versions (ADR-0005) and is stripped from API responses. `attachments` and `description_text` are **not** on disk in the card file — attachments come from their sidecars, `description_text` is derived from `description` at read time.
 
 ### Backup / Migration / Readable Mirror
 
@@ -387,16 +409,29 @@ Lists and cards use a `position: f64` field for ordering. New items get `max_pos
 ## Testing
 
 ```bash
-# Backend unit + integration tests
-cd backend && cargo test
+# Backend: format, lint, unit + integration tests
+cd backend && cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
 
-# Frontend unit tests (Vitest)
-cd frontend && pnpm test
+# Frontend: types, unit tests (Vitest), build
+cd frontend && npx tsc --noEmit && npx vitest run && npx vite build
 
-# End-to-end (Playwright; boots the release binary on :8091 with a temp DATA_DIR)
+# End-to-end (Playwright; boots the release binary on :8091 with temp data/config dirs)
 cd frontend && pnpm run test:e2e
 ```
 
-The e2e suite lives in `frontend/e2e/` (config `frontend/playwright.config.ts`). It needs `backend/target/release/synkban` to exist and `pnpm exec playwright install chromium` once per machine; `./build.sh` runs it automatically.
+The e2e suite lives in `frontend/e2e/` (config `frontend/playwright.config.ts`; conventions in ADR-0018). It needs `backend/target/release/synkban` and `pnpm exec playwright install chromium` once per machine; `./build.sh` runs it automatically. Settings, drafts and warnings specs get dedicated servers (:8092–8094) because they change global state.
 
-Backend tests live alongside the code (`#[cfg(test)] mod tests` per storage submodule, plus `backend/tests/integration.rs` for HTTP-level coverage). Frontend unit tests cover utilities (`positions`, `filter`, `mdInput`, `boardInput`, `changePoller`, `rovingFocus`, `shortcutRouter`, `proseEditor`), the API client, and `renderTitle`.
+Backend tests live alongside the code (`#[cfg(test)] mod tests`), plus `backend/tests/integration.rs` for HTTP-level coverage. Frontend unit tests (`*.test.ts`) sit next to their modules.
+
+**Goldens** — after an *intended* change, regenerate and review the diff:
+
+| What | Regenerate |
+| ---- | ---------- |
+| PDF layout (`backend/tests/golden/*.txt`) | `UPDATE_GOLDEN=1 cargo test --lib pdf` |
+| Example PDFs (`docs/export-examples/`) | `UPDATE_EXAMPLES=1 cargo test --lib examples` |
+| Readable Mirror HTML (`backend/tests/golden/mirror/`) | `UPDATE_GOLDEN=1 cargo test --lib mirror` |
+| Icon font (`frontend/src/assets/synkban-icons.ttf`, `docs/icon-font-preview.svg`) | `UPDATE_GOLDEN=1 cargo test --lib icon_font` |
+| API types (`frontend/src/shared/generated/api.ts`) | `UPDATE_GOLDEN=1 cargo test --lib ts_bindings` |
+| Editor DOM (`frontend/src/editor/__snapshots__/`) | `npx vitest run -u` |
+
+**Docs media** (before a release): `./generate-screenshots.sh` (needs `pdftoppm`) rewrites `docs/images/*.png`; `./record-demo.sh` (needs `ffmpeg`) rewrites `demo.gif`. Both run against the release binary with throwaway data.

@@ -128,7 +128,7 @@ test("record demo", async ({ page }) => {
   await expect(page.locator(".label-drawer--open")).toHaveCount(0);
   await pause(page, 450);
 
-  // --- 4. Quick-add (#label, due:, markdown **title**) ---
+  // --- 4. Quick-add (#label, due:, markdown **title**, status icon codes) ---
   const todo = page.locator(".list", { hasText: "To Do" });
   const quickInput = todo.locator(".add-form input");
 
@@ -147,9 +147,11 @@ test("record demo", async ({ page }) => {
   await expect(todo.locator(".card", { hasText: "Set up CI pipeline" })).toBeVisible();
 
   await todo.locator(".add-trigger").click();
-  await slowFill(quickInput, "Write API docs");
+  await slowFill(quickInput, "(!) Write API docs");
+  await expect(quickInput).toHaveValue("⚠ Write API docs");
+  await pause(page, 500);
   await quickInput.press("Enter");
-  await expect(todo.locator(".card", { hasText: "Write API docs" })).toBeVisible();
+  await expect(todo.locator(".card", { hasText: "⚠ Write API docs" })).toBeVisible();
   await pause(page, 600);
 
   // --- 5. Card Modal: Editor Menu (Cmd/Ctrl+K), inline image, Matrix + Transpose, Due Picker, Checklist ---
@@ -158,11 +160,12 @@ test("record demo", async ({ page }) => {
   await pause(page, 500);
 
   await page.locator(".editor-wrapper .ProseMirror").click();
-  await page.keyboard.type("Hero section with ", { delay: TYPE_DELAY });
+  await page.keyboard.type("(/) Hero section with ", { delay: TYPE_DELAY });
   await page.keyboard.press("ControlOrMeta+b");
   await page.keyboard.type("live preview", { delay: TYPE_DELAY });
   await page.keyboard.press("ControlOrMeta+b");
   await page.keyboard.type(".", { delay: TYPE_DELAY });
+  await expect(page.locator(".editor-wrapper .ProseMirror p").first()).toHaveText("✅ Hero section with live preview.");
   await page.keyboard.press("Enter");
 
   // Editor Menu -> Image Picker -> upload inline image

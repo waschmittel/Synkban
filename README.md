@@ -11,7 +11,7 @@ Organise tasks across lists in **Kanban Mode**, switch any board to **Notes Mode
 ## Why Synkban?
 
 - **Plain files, zero lock-in** — Every board, list, and card is readable JSON on disk (with sidecar attachment files). Copy, back up, or inspect your workspace anytime.
-- **Conflict-friendly sync** — One JSON file per card means edits on different cards never clash in Syncthing, Dropbox, iCloud, or Git. External file changes refresh every 15 seconds.
+- **Conflict-friendly sync** — One JSON file per card means edits on different cards never clash in Syncthing, Dropbox, iCloud, or Git. External file changes refresh every 15 seconds; sync-conflict copies and unreadable files are listed in a warning banner, never loaded as duplicates.
 - **Kanban Mode & Notes Mode on one board** — Track pipelines side by side, or press `V` to turn any board into **List Tabs** with an inline **Notes Pane** for focused writing.
 - **Crash-safe & built to last** — Deliberate `Cmd/Ctrl + S` saves keep sync clean while machine-local **Draft** recovery protects unsaved typing. Two-step **Archive**, 100-version **Card History**, and offline **PDF/A-2u** export safeguard your work.
 

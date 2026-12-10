@@ -283,6 +283,8 @@ Type a short code in a **Card** title (when adding a card or in the card itself)
 - The icons are ordinary characters (✅ is the Unicode emoji, so copying works anywhere), drawn by Synkban's own icon font so they look the same on every OS, in the desktop app, in exported PDFs, and in the **Readable Mirror**.
 - List and board titles keep codes as typed text.
 
+<img src="images/status-icons.png" alt="Status icon picker listing each icon with its code and number key" width="640">
+
 ### Moving & Reordering (Mouse, Keyboard & Touch)
 
 Synkban supports three seamless ways to reorder boards, lists, cards, labels, and checklist items:
@@ -594,7 +596,17 @@ Only one card can be open for editing at a time (in the **Card Modal** or **Note
 
 ### Warnings & Offline Protection
 
-- **Data-integrity Warning Banner:** If Synkban encounters an unreadable or half-synced file while reading your boards, it skips only that file, leaves it untouched on disk so nothing is lost, and displays a dismissible banner naming the exact file path so you can finish syncing or inspect it.
+- **Warning Banner:** Synkban checks your **Data Directory** for anything it can't use and lists it in a banner on the Board Overview and on boards, grouped by kind, with the exact path and what to do:
+  - **Sync conflicts** — copies your sync tool made when two devices changed the same file (Syncthing `.sync-conflict-…`, Dropbox/Nextcloud `(conflicted copy …)`, OneDrive, iCloud ` 2`, ` copy`, …). They are never loaded as extra cards; compare the copy with the original, keep what you need in the original, then delete the copy.
+  - **Hidden data** — files Synkban won't show, e.g. a card stored in two places, a list folder missing its `list.json`, or a file iCloud has offloaded from this computer.
+  - **Unreadable files** — JSON that doesn't parse (a half-finished sync or a manual edit); skipped and left untouched on disk.
+  - **Unexpected files** — anything else in the data folder that Synkban doesn't manage.
+  - **Leftovers** — temp files of interrupted saves and attachments of deleted cards. Click **Clean up** to delete exactly these; Synkban never deletes conflicts or any other entries for you.
+  - System and sync-tool metadata (`.DS_Store`, `.stfolder`, `Thumbs.db`, `desktop.ini`, …) is ignored. Leftovers, hidden data and unexpected files appear only after 5 minutes, so a sync in progress isn't flagged. Dismissing the banner hides it until the warnings change.
+
+  ![Warning Banner grouping two sync conflict copies and one leftover with a Clean up button](images/warning-banner.png)
+
+- **Deleting a list keeps unknown files:** If a list's folder holds conflict copies or other files Synkban doesn't manage, deleting the list is refused with a message naming them, so nothing is removed by surprise.
 - **Network resilience (when connected to a server):** Already-loaded boards and open card edits stay safely on screen if a server restarts or your connection drops, failed quick-adds keep your typed text, and changes recover automatically when connectivity returns.
 
 ---
@@ -646,8 +658,8 @@ Changing the **Data folder** points Synkban at the new folder without moving fil
 ### Why does Synkban have a Save button on cards instead of autosaving every keystroke?
 Syncing one JSON file per card across Dropbox, Syncthing, or Git works best when edits are written cleanly in one atomic step rather than mid-word every few milliseconds — and saving deliberately gives you meaningful **Card History** snapshots. Meanwhile, machine-local crash **Drafts** ensure you still never lose unsaved typing if the app closes or reloads unexpectedly.
 
-### A yellow warning banner says a file could not be read and was skipped — is my data lost?
-No. Synkban leaves skipped files untouched on disk so other boards and cards stay usable. This usually happens if a sync tool is mid-transfer or if a JSON file was edited manually with invalid syntax. Let your sync finish (or fix the syntax in the file path listed in the banner) and Synkban will pick it up on the next refresh.
+### A yellow warning banner lists files — is my data lost?
+No. Synkban never deletes or overwrites the files it lists (only **Clean up** removes leftovers, and only on your click). **Unreadable** files usually mean a sync tool is mid-transfer or a JSON file was edited by hand; let the sync finish or fix the file and it is picked up on the next refresh. For a **sync conflict**, open both files, keep the content you want in the original (the path without the conflict suffix), and delete the copy.
 
 ### I accidentally deleted a list — are its cards gone?
 No. Deleting a list automatically archives all cards that were inside it as **Orphaned Cards**. Press **`A`** on the board to open **Archived Cards** and click **Restore** to bring them back into the board's first list.

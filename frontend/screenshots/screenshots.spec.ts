@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Browser, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -406,8 +406,8 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
           { text: "Status", align: "right" },
         ],
         [
-          ["Hero & CTA", "Elena", "Ready"],
-          ["Sync overview", "Marco", "In review"],
+          ["Hero & CTA", "Elena", "✅ Ready"],
+          ["Sync overview", "Marco", "⚠ In review"],
         ],
       ),
     ),
@@ -420,7 +420,7 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
   });
 
   const cSyncDocs = await apiJson<{ id: string }>(request, "POST", `/api/lists/${listInProgress.id}/cards`, {
-    title: "Publish Syncthing setup checklist",
+    title: "✅ Publish Syncthing setup checklist",
     label_ids: [lblDocs.id],
     due_date: isoDaysFromNow(1),
   });
@@ -433,7 +433,7 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
   });
 
   await apiJson(request, "POST", `/api/lists/${listInProgress.id}/cards`, {
-    title: "Verify Windows NSIS installer icon",
+    title: "❓ Verify Windows NSIS installer icon",
     label_ids: [lblBackend.id, lblRelease.id],
     due_date: isoDaysFromNow(3),
   });
@@ -518,7 +518,7 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
       para(pmImage(attSyncDiagram.id, "sync-architecture.png")),
       heading(2, txt("Sync Guarantees")),
       bulletList(
-        [para(bold("Per-card JSON files:"), txt(" concurrent edits on different cards never conflict."))],
+        [para(txt("✅ "), bold("Per-card JSON files:"), txt(" concurrent edits on different cards never conflict."))],
         [
           para(bold("Sidecar attachments:"), txt(" binaries and thumbnails live beside card JSON.")),
           bulletList(
@@ -618,7 +618,7 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
   for (const t of ["Weekly Sync Review — Nov 14", "Offline Mobile Test Notes", "Q4 Roadmap Kickoff"]) {
     await apiJson(request, "POST", `/api/lists/${tabMeeting.id}/cards`, { title: t });
   }
-  for (const t of ["Use Fractional Card Positions", "Archive Before Permanent Delete"]) {
+  for (const t of ["✅ Use Fractional Card Positions", "✅ Archive Before Permanent Delete"]) {
     await apiJson(request, "POST", `/api/lists/${tabDecisions.id}/cards`, { title: t, label_ids: [lblDec.id] });
   }
   for (const t of ["Traefik + Tinyauth PWA Config", "Shortcut Key Map"]) {
@@ -745,6 +745,33 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
   await page.screenshot({ path: join(OUT_DIR, "card-modal-editor-menu.png") });
   await page.keyboard.press("Escape");
   await expect(page.locator(".table-menu")).toHaveCount(0);
+
+  // 9b. status-icons.png (Insert → Status icon picker over the description)
+  const insertDropdown = page.locator(".modal-content .ProseMirror-menu-dropdown.insert-dropdown");
+  await insertDropdown.click();
+  await page.locator(".insert-status-icon-btn").click();
+  const iconPicker = page.locator(".status-icon-menu");
+  await expect(iconPicker).toBeVisible();
+  await settleUi(page, 250);
+  const wrapperBox = (await page.locator(".modal-content .editor-wrapper").boundingBox())!;
+  const dropdownBox = (await insertDropdown.boundingBox())!;
+  const iconPickerBox = (await iconPicker.boundingBox())!;
+  const iconsTop = Math.min(wrapperBox.y, dropdownBox.y);
+  const iconsLeft = Math.min(wrapperBox.x, iconPickerBox.x);
+  await page.screenshot({
+    path: join(OUT_DIR, "status-icons.png"),
+    clip: paddedBox(
+      {
+        x: iconsLeft,
+        y: iconsTop,
+        width: Math.max(wrapperBox.x + wrapperBox.width, iconPickerBox.x + iconPickerBox.width) - iconsLeft,
+        height: iconPickerBox.y + iconPickerBox.height - iconsTop,
+      },
+      { top: 12, right: 16, bottom: 20, left: 16 },
+    ),
+  });
+  await page.keyboard.press("Escape");
+  await expect(iconPicker).toHaveCount(0);
 
   // 10. due-date-picker.png
   await page.locator(".modal-content .due-chip").click();
@@ -915,4 +942,30 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
   await settleUi(mobilePage, 350);
   await mobilePage.screenshot({ path: join(OUT_DIR, "mobile-notes.png") });
   await mobileCtx.close();
+
+  // 18. warning-banner.png (last: planted files put the banner on every page)
+  const { data_dir } = await apiJson<{ data_dir: string }>(request, "GET", "/api/settings");
+  const cardsDir = join(data_dir, "boards", personal.id, "lists", pList.id, "cards");
+  const passport = readdirSync(cardsDir).find((f) =>
+    readFileSync(join(cardsDir, f), "utf8").includes("Renew passport"),
+  )!;
+  const passportId = passport.replace(/\.json$/, "");
+  writeFileSync(
+    join(cardsDir, `${passportId}.sync-conflict-20261208-091512-K3XQ7PL.json`),
+    readFileSync(join(cardsDir, passport)),
+  );
+  writeFileSync(join(cardsDir, `${passportId} (conflicted copy 2026-12-08).json`), readFileSync(join(cardsDir, passport)));
+  // Leftovers wait out the 5-minute grace (ADR-0040): backdate them.
+  const old = new Date(Date.now() - 10 * 60 * 1000);
+  const tmpFile = join(data_dir, "boards", launch.id, `.board.json.${crypto.randomUUID()}.tmp`);
+  writeFileSync(tmpFile, "{}");
+  utimesSync(tmpFile, old, old);
+  await page.goto("/");
+  const warningBanner = page.locator(".warning-banner");
+  await expect(warningBanner.locator(".warning-banner-group")).toHaveCount(2);
+  await settleUi(page);
+  await page.screenshot({
+    path: join(OUT_DIR, "warning-banner.png"),
+    clip: paddedBox((await warningBanner.boundingBox())!, { top: 16, right: 16, bottom: 6, left: 16 }),
+  });
 });

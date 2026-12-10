@@ -83,6 +83,7 @@
             <li><a href="#working-with-lists">Working with Lists</a></li>
             <li><a href="#quick-add">Adding Cards &amp; Quick-Add</a></li>
             <li><a href="#title-formatting">Title Formatting</a></li>
+            <li><a href="#status-icons">Status Icons</a></li>
             <li><a href="#moving-and-reordering">Moving &amp; Reordering</a></li>
           </ul>
         </li>
@@ -302,6 +303,19 @@
         <h3 id="title-formatting">Title Formatting</h3>
         <p>Card titles and label names support <code>**bold**</code> and <code>*italic*</code> — type markers directly or select text and press <kbd>Cmd/Ctrl</kbd>+<kbd>B</kbd> / <kbd>Cmd/Ctrl</kbd>+<kbd>I</kbd>.</p>
 
+        <h3 id="status-icons">Status Icons</h3>
+        <p>Type a Jira-style code in a card title or description and it turns into a coloured status icon as soon as you type the closing <code>)</code>: <code>(/)</code> ✅ done, <code>(x)</code> ❌ failed, <code>(+)</code> ➕ added, <code>(-)</code> ⛔ blocked, <code>(i)</code> ℹ info, <code>(?)</code> ❓ question, <code>(!)</code> ⚠ warning, <code>(*)</code> ⭐ star.</p>
+        <ul>
+          <li><strong>Picker:</strong> <strong>Insert → Status icon</strong> in the toolbar, or <kbd>Cmd/Ctrl</kbd>+<kbd>K</kbd> then <kbd>O</kbd>; click an icon or press <kbd>1</kbd>–<kbd>8</kbd>.</li>
+          <li><strong>Filter:</strong> codes work in the Filter Bar too — <code>(x)</code> finds cards with ❌.</li>
+          <li>Codes convert only at the start of a word and never in code; <kbd>Backspace</kbd> right after a conversion restores the code.</li>
+          <li>Icons are plain Unicode characters drawn by Synkban's own icon font, so they look the same on every OS, in PDFs, and in the Readable Mirror.</li>
+        </ul>
+        <figure>
+          <img src="../images/status-icons.png" alt="Status icon picker listing each icon with its code and number key" width="640" data-zoom data-caption="Status icon picker — every icon with its typed code and number key.">
+          <figcaption>Status icon picker opened from Insert → Status icon.</figcaption>
+        </figure>
+
         <h3 id="moving-and-reordering">Moving &amp; Reordering (Mouse, Keyboard &amp; Touch)</h3>
         <ul>
           <li><strong>Mouse:</strong> Drag and drop cards, lists, boards, labels, and checklist items natively.</li>
@@ -431,7 +445,19 @@
         <p>While a single card has unsaved edits, Synkban keeps a machine-local crash recovery <strong>Draft</strong>. If the app closes or reloads unexpectedly before you save, the next launch automatically reopens that card with your edits and offers a <strong>Discard</strong> option (safely dropping the draft if the card changed externally in the meantime).</p>
 
         <h3 id="warnings">Warnings &amp; Offline Protection</h3>
-        <p>If Synkban encounters an unreadable or half-synced file, it skips only that file, leaves it intact on disk, keeps the rest of your boards usable, and shows a warning banner naming the exact file path.</p>
+        <p>Synkban checks your Data Directory for anything it can't use and lists it in a banner on the Board Overview and on boards, grouped by kind, with the exact path and what to do:</p>
+        <ul>
+          <li><strong>Sync conflicts</strong> — copies made by Syncthing, Dropbox, Nextcloud, OneDrive, iCloud, … when two devices changed the same file. Never loaded as extra cards; keep what you need in the original, then delete the copy.</li>
+          <li><strong>Hidden data</strong> — e.g. a card stored in two places, a list folder missing its <code>list.json</code>, or a file iCloud offloaded from this computer.</li>
+          <li><strong>Unreadable files</strong> — JSON that doesn't parse; skipped and left untouched on disk.</li>
+          <li><strong>Unexpected files</strong> — anything else Synkban doesn't manage.</li>
+          <li><strong>Leftovers</strong> — temp files of interrupted saves and attachments of deleted cards; <strong>Clean up</strong> deletes exactly these.</li>
+        </ul>
+        <p>OS and sync-tool metadata (<code>.DS_Store</code>, <code>Thumbs.db</code>, …) is ignored, and leftovers, hidden data and unexpected files show up only after 5 minutes so an ongoing sync isn't flagged. Deleting a list whose folder holds such files is refused instead of removing them. Already-loaded boards and open edits also stay on screen through server restarts and network drops.</p>
+        <figure>
+          <img src="../images/warning-banner.png" alt="Warning Banner grouping two sync conflict copies and one leftover with a Clean up button" data-zoom data-caption="Warning Banner — sync conflicts and leftovers grouped by kind, with Clean up for leftovers.">
+          <figcaption>Warning Banner with two sync conflict copies and one leftover.</figcaption>
+        </figure>
 
         <h2 id="settings">Settings &amp; Appearance</h2>
         <p>Click the <strong>Settings</strong> gear button in the top-right corner of the header on any page to choose <strong>Appearance</strong> (System, Light, or Dark with live preview), <strong>On startup, open</strong> (Board overview or Last used board), your <strong>Data folder</strong>, and (in Desktop Mode) your <strong>Readable mirror</strong> folder, schedule, status, and <strong>Mirror now</strong> trigger.</p>
@@ -462,8 +488,8 @@
         <h3>Why does Synkban have a Save button instead of autosaving every keystroke?</h3>
         <p>Writing one clean atomic JSON file per save avoids sync churn across Dropbox, Syncthing, and Git and keeps your 100-version Card History meaningful — while machine-local crash drafts still protect every unsaved word if the app quits unexpectedly.</p>
 
-        <h3>A yellow warning banner says a file could not be read and was skipped — is my data lost?</h3>
-        <p>No. Skipped files remain untouched on disk. Let your sync tool finish transferring (or fix invalid JSON syntax at the path shown) and Synkban picks the file back up on the next refresh.</p>
+        <h3>A yellow warning banner lists files — is my data lost?</h3>
+        <p>No. Synkban never deletes or overwrites the files it lists (only <strong>Clean up</strong> removes leftovers, on your click). Unreadable files usually mean a sync is mid-transfer or a file was edited by hand — let it finish or fix the file and it is picked up on the next refresh. For a sync conflict, keep the content you want in the original file and delete the copy.</p>
 
         <h3>I accidentally deleted a list — are its cards gone?</h3>
         <p>No. Deleting a list moves all of its cards into <strong>Archived Cards</strong> as <strong>Orphaned Cards</strong>. Press <kbd>A</kbd> on the board and click <strong>Restore</strong> to bring them back.</p>
