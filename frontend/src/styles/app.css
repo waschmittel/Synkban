@@ -1041,6 +1041,26 @@ html.electron .app-header .board-color-dropdown {
   overflow-x: auto;
   flex: none;
   scrollbar-width: thin;
+  --scroll-fade: 32px;
+}
+
+/* Fade the edge that hides more tabs; touch shows no scrollbar to hint. */
+.notes-tabs.scroll-more-end {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--scroll-fade)), transparent);
+}
+
+.notes-tabs.scroll-more-start {
+  mask-image: linear-gradient(to right, transparent, #000 var(--scroll-fade));
+}
+
+.notes-tabs.scroll-more-start.scroll-more-end {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--scroll-fade),
+    #000 calc(100% - var(--scroll-fade)),
+    transparent
+  );
 }
 
 .notes-tab {
@@ -1338,12 +1358,14 @@ html.electron .app-header .board-color-dropdown {
 /* Due date left of the labels (in the modal: above them). */
 .modal-content--pane .card-meta {
   display: flex;
-  gap: 32px;
+  flex-wrap: wrap;
+  gap: 0 32px;
   align-items: flex-start;
 }
 
+/* Below the due date once there's no room for a label chip beside it (phones). */
 .modal-content--pane .card-meta-labels {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
@@ -5924,6 +5946,45 @@ html.theme-dark .filter-due-chip:hover:not(.filter-due-chip--active) {
 
 /* ═══ Narrow viewport: lock horizontal scroll to one list at a time ═══ */
 @media (max-width: 640px) {
+  /* Phones: the header fits the width; icon-only buttons keep their names for
+     screen readers, the title ellipsizes, and the shortcut help (no keyboard)
+     stays on "?". */
+  .app-header {
+    padding-inline: 10px;
+    gap: 8px;
+  }
+
+  .app-header-left,
+  .app-header-actions {
+    gap: 6px;
+  }
+
+  .header-btn-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .board-mode-btn {
+    padding-inline: 8px;
+  }
+
+  .board-filter-btn {
+    width: var(--header-btn-height);
+    padding: 0;
+  }
+
+  .header-btn-group .header-btn {
+    width: var(--header-btn-height);
+  }
+
+  .btn-header-shortcuts {
+    display: none;
+  }
+
   .lists-container {
     scroll-snap-type: x mandatory;
     padding: 12px 12px 24px;

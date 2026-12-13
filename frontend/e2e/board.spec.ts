@@ -1348,6 +1348,63 @@ test("narrow screen: switching boards remembers snapped list, card and list scro
     .toBe(150);
 });
 
+for (const width of [360, 390]) {
+  test(`phone width ${width}: nothing runs past the screen edge (Home, Kanban, Notes)`, async ({ page, request }) => {
+    const board = await (
+      await request.post("/api/boards", { data: { title: "A rather long board title for a phone" } })
+    ).json();
+    const labelIds: string[] = [];
+    for (const name of ["Architecture", "Sync", "Decision"])
+      labelIds.push((await (await request.post(`/api/boards/${board.id}/labels`, { data: { name } })).json()).id);
+    const list = await (
+      await request.post(`/api/boards/${board.id}/lists`, { data: { title: "Design Docs" } })
+    ).json();
+    await request.post(`/api/lists/${list.id}/cards`, {
+      data: { title: "Sync & Storage Architecture", label_ids: labelIds, due_date: "2026-12-19" },
+    });
+    await page.setViewportSize({ width, height: 800 });
+
+    const fits = async () => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      // Every visible header control is on screen (Settings is the rightmost).
+      await expect(page.locator(".btn-header-settings")).toBeInViewport({ ratio: 1 });
+      const outside = await page.locator(".app-header button").evaluateAll((els, w) =>
+        els
+          .filter((el) => el.getClientRects().length > 0)
+          .filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.left < 0 || r.right > w;
+          })
+          .map((el) => el.className),
+        width,
+      );
+      expect(outside).toEqual([]);
+    };
+
+    await page.goto("/");
+    await expect(page.locator(".board-card").first()).toBeVisible();
+    await fits();
+
+    await page.goto(`/board/${board.id}`);
+    await expect(page.locator(".list")).toHaveCount(1);
+    await fits();
+    // Icon-only on phones, still named for screen readers.
+    await expect(page.getByRole("button", { name: "Notes" })).toBeVisible();
+    await expect(page.locator(".board-filter-btn .header-btn-text")).toHaveCSS("position", "absolute");
+
+    await page.getByRole("button", { name: "Notes" }).click();
+    const pane = page.locator(".notes-detail");
+    await expect(pane.locator(".modal-title-input")).toHaveValue("Sync & Storage Architecture");
+    await fits();
+    // Labels wrap below the due date instead of running out of the pane.
+    const paneBox = (await pane.boundingBox())!;
+    for (const chip of await pane.locator(".card-meta-labels .label-toggle").all()) {
+      const b = (await chip.boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(paneBox.x + paneBox.width + 0.5);
+    }
+  });
+}
+
 test("board view survives a page reload (sessionStorage)", async ({ page, request }) => {
   const board = await (await request.post("/api/boards", { data: { title: "Reload" } })).json();
   const list = await (

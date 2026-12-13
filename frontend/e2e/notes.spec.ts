@@ -1113,6 +1113,31 @@ test("narrow window stacks the list above the card", async ({ page, request }) =
   expect(Math.abs(d!.width - m!.width)).toBeLessThan(2);
 });
 
+test("tabs past the edge of a narrow strip fade on the side that hides them", async ({ page, request }) => {
+  const titles = ["Design Docs", "Meeting Notes", "Decisions", "Reference", "Archive Notes", "Someday"];
+  const s = await seed(request, titles.map((title) => ({ title, cards: [] })));
+  await page.setViewportSize({ width: 500, height: 880 });
+  await page.goto(`/board/${s.boardId}`);
+  const strip = page.locator(".notes-tabs");
+  await expect(tab(page, "Someday")).toBeAttached();
+  await expect(strip).toHaveClass(/scroll-more-end/);
+  await expect(strip).not.toHaveClass(/scroll-more-start/);
+  expect(await strip.evaluate((el) => getComputedStyle(el).maskImage)).toContain("gradient");
+
+  await strip.evaluate((el) => el.scrollTo({ left: el.scrollWidth }));
+  await expect(strip).toHaveClass(/scroll-more-start/);
+  await expect(strip).not.toHaveClass(/scroll-more-end/);
+
+  await strip.evaluate((el) => el.scrollTo({ left: el.scrollWidth / 3 }));
+  await expect(strip).toHaveClass(/scroll-more-start/);
+  await expect(strip).toHaveClass(/scroll-more-end/);
+
+  // Wide enough for every tab: no fade at all.
+  await page.setViewportSize({ width: 1600, height: 880 });
+  await expect(strip).not.toHaveClass(/scroll-more-(start|end)/);
+  expect(await strip.evaluate((el) => getComputedStyle(el).maskImage)).toBe("none");
+});
+
 test("dark mode styles the switch, tabs and banners", async ({ page, request }) => {
   const s = await seed(request, [{ title: "Inbox", cards: ["Dark"] }]);
   await page.emulateMedia({ colorScheme: "dark" }); // theme "system"

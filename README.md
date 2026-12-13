@@ -18,10 +18,13 @@ Organise work across lists in **Kanban Mode**, switch any board to **Notes Mode*
 ## Highlights
 
 - **Quick-add** — type a card with its labels and due date in one line.
-- **Rich descriptions** — tables, comparison matrices, pasted images, checklists, attachments, and live calculation blocks.
+- **Rich descriptions** — tables, comparison matrices, highlights, callouts, footnotes, find & replace, pasted images, checklists, and attachments.
+- **[Lua blocks](docs/user-guide.md#lua-blocks-calculations--scratchpads)** — a calculator notepad inside your notes: every line shows its result, with helpers, friendly hints, and snippets for Lua newcomers. Runs offline, sandboxed.
 - **Due dates that speak human** — *Today*, *in 3d*, *Overdue 2d*; type “Friday” or pick from a calendar.
 - **Filter, labels & history** — narrow boards by text, label, or due date; compare any of a card's last 100 versions.
 - **Beautiful PDF export** — crisp, archive-ready PDFs, made offline.
+- **[Readable Mirror](docs/user-guide.md#readable-mirror-html-export)** — a regular copy of everything that opens in any browser, no Synkban needed.
+- **On tablets and phones, too** — [self-host it](docs/technical-reference.md#self-hosting-with-docker--installing-as-a-pwa) and add it to any home screen.
 - **Light & Dark** — your board colours look right in both.
 - **Keyboard or mouse** — everything is fast either way, and the in-app help lists every shortcut.
 

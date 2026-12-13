@@ -705,6 +705,47 @@ html[data-theme="dark"] .icon-moon { display: none; }
   margin: 0 auto;
 }
 
+/* Tablet & phone showcase: devices side by side, bottoms aligned. */
+.devices-block {
+  margin-top: 88px;
+}
+
+.devices {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 36px;
+}
+
+.device {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 30px;
+  background: #0f172a;
+  box-shadow: var(--shadow-lg);
+}
+
+.device img {
+  display: block;
+  width: 100%;
+  border-radius: 20px;
+  cursor: zoom-in;
+}
+
+.device--tablet {
+  width: 500px;
+}
+
+.device--phone {
+  width: 290px;
+  border-radius: 34px;
+}
+
+.device--phone img {
+  border-radius: 24px;
+}
+
 .shot-caption {
   padding: 8px 4px 2px;
   font-size: 12.5px;
@@ -1298,6 +1339,24 @@ h3[id] {
 }
 
 @media (max-width: 720px) {
+  .devices {
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+  }
+  .device--tablet {
+    width: 100%;
+  }
+  .device--phone {
+    width: 75%;
+  }
+  .device {
+    padding: 6px;
+    border-radius: 18px;
+  }
+  .device img {
+    border-radius: 12px;
+  }
   .nav-burger {
     display: inline-flex;
   }

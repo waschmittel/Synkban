@@ -24,7 +24,7 @@ export function BoardViewControls(props: {
             <rect x="10" y="4" width="5" height="11" rx="1" />
             <rect x="17" y="4" width="4" height="7" rx="1" />
           </svg>
-          Board
+          <span class="header-btn-text">Board</span>
         </button>
         <button
           class="board-mode-btn"
@@ -39,7 +39,7 @@ export function BoardViewControls(props: {
             <line x1="12" y1="9" x2="18" y2="9" />
             <line x1="12" y1="13" x2="18" y2="13" />
           </svg>
-          Notes
+          <span class="header-btn-text">Notes</span>
         </button>
       </div>
       <button
@@ -51,7 +51,7 @@ export function BoardViewControls(props: {
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
         </svg>
-        Filter
+        <span class="header-btn-text">Filter</span>
       </button>
     </>
   );

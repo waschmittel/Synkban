@@ -87,9 +87,9 @@
           </div>
           <div class="showcase-stage">
             <div class="showcase-panel active" role="tabpanel">
-              <img src="demo.gif" width="960" height="540" alt="Animated walkthrough of Synkban showing Board Overview, custom board colour, Label Drawer, Quick-add, Editor Menu, inline image, Matrix transpose, runnable Lua block, Due Date Picker, Card History, collapsed lists, Filter Bar, Notes Mode, shortcut help, and Dark Mode" data-zoom data-gif="demo.gif" data-caption="Walkthrough — creating boards, Quick-add, inline images, Matrices, live calculations, collapsed lists, Notes Mode, and Dark Mode.">
+              <img src="demo.gif" width="960" height="540" alt="Animated walkthrough of Synkban showing Board Overview, custom board colour, Label Drawer, Quick-add, Editor Menu, inline image, Matrix transpose, runnable Lua block, Due Date Picker, Card History, collapsed lists, Filter Bar, Notes Mode, shortcut help, and Dark Mode" data-zoom data-gif="demo.gif" data-caption="Walkthrough — creating boards, Quick-add, inline images, Matrices, runnable Lua blocks, collapsed lists, Notes Mode, and Dark Mode.">
               <div class="showcase-caption">
-                <span>Walkthrough — <strong>Quick-add</strong>, inline images, <strong>Matrices</strong>, live calculations, collapsed lists, <strong>Notes Mode</strong>, and <strong>Dark Mode</strong>.</span>
+                <span>Walkthrough — <strong>Quick-add</strong>, inline images, <strong>Matrices</strong>, runnable <strong>Lua blocks</strong>, collapsed lists, <strong>Notes Mode</strong>, and <strong>Dark Mode</strong>.</span>
                 <span class="showcase-caption-actions">
                   <button type="button" class="replay-btn" data-replay-gif>↺ Replay</button>
                   <span class="zoom-hint">Click image to zoom</span>
@@ -141,7 +141,7 @@
           <article class="pillar">
             <div class="pillar-icon pillar-icon--blue" aria-hidden="true">{}</div>
             <h3>Plain files, zero lock-in</h3>
-            <p>No database, no proprietary vault, and no sign-up wall. Every board, list, and card is a plain file you can open, back up, or copy anywhere.</p>
+            <p>No database, no proprietary vault, and no sign-up wall. Every board, list, and card is a plain file you can open, back up, or copy anywhere — plus an optional copy that opens in any browser, no Synkban needed.</p>
           </article>
           <article class="pillar">
             <div class="pillar-icon pillar-icon--teal" aria-hidden="true">⇄</div>
@@ -168,7 +168,7 @@
         <div class="section-head">
           <span class="section-kicker">Everything you need, nothing bloated</span>
           <h2>Designed to stay out of your way</h2>
-          <p>Works with keyboard, mouse, or touch — from quick task capture to polished PDF reports.</p>
+          <p>Works with keyboard, mouse, or touch — from quick task capture to live calculations and polished PDF reports.</p>
         </div>
 
         <div class="feature-stack">
@@ -222,11 +222,12 @@
 
           <div class="feature-row feature-row--flip">
             <div class="feature-copy">
-              <h3>Rich descriptions with tables, images &amp; live calculations</h3>
+              <h3>Rich descriptions with tables, highlights &amp; footnotes</h3>
               <p>Write with headings, lists, quotes, links, code, tables, and comparison <strong>Matrices</strong> — clean and structured, never a formatting mess.</p>
               <ul class="feature-list">
                 <li><strong>Matrices</strong> compare options side by side and flip rows and columns in one step.</li>
-                <li><strong>Calculation blocks</strong> work like a calculator notepad: every line shows its result, with ready-made examples to start from.</li>
+                <li>Colour <strong>highlights</strong>, <strong>callouts</strong> for notes, tips and warnings, and numbered <strong>footnotes</strong> that land on the right page of your PDF.</li>
+                <li><strong>Find &amp; replace</strong> inside long notes.</li>
                 <li>Paste screenshots straight into the text.</li>
                 <li><strong>Checklists</strong> and file <strong>Attachments</strong> keep everything for a task in one card.</li>
               </ul>
@@ -236,6 +237,58 @@
                 <img src="images/matrix.png" alt="Matrix in the description editor comparing options" data-zoom data-caption="Matrix in the description editor — compare options side by side.">
                 <div class="shot-caption">A Matrix inside Notes Mode.</div>
               </div>
+            </div>
+          </div>
+          <div class="feature-row">
+            <div class="feature-copy">
+              <h3>Lua blocks: a calculator notepad inside your notes</h3>
+              <p>Drop a runnable <strong>Lua</strong> block into any card for budgets, estimates, or quick checks. Every line shows its result right next to it, like a calculator that remembers your working.</p>
+              <ul class="feature-list">
+                <li>Handy helpers for totals, averages, percentages, rounding, and days between dates.</li>
+                <li>New to Lua? Friendly error hints, suggestions with examples, and ready-made snippets get you going.</li>
+                <li>Runs offline and safely sandboxed; results are saved with the card and show up in PDFs.</li>
+              </ul>
+            </div>
+            <div class="feature-media">
+              <div class="shot-card">
+                <img src="images/lua-block.png" alt="Lua block with each calculation's result shown next to its line" data-zoom data-caption="Lua block — every line shows its result, saved with the card.">
+              </div>
+            </div>
+          </div>
+
+          <div class="feature-row feature-row--flip">
+            <div class="feature-copy">
+              <h3>Readable Mirror: your notes, readable anywhere</h3>
+              <p>Synkban can keep a copy of all your boards as plain web pages. Open it in any browser — no Synkban, no install, no account — and browse or search everything.</p>
+              <ul class="feature-list">
+                <li>Updated daily or weekly by the Desktop App, all by itself.</li>
+                <li>Search across every board, list, and card.</li>
+                <li>Images and attachments come along, ready to open.</li>
+                <li>Works from a folder, a USB stick, or any web server — share a read-only view or keep it as a lasting archive.</li>
+              </ul>
+              <p><a href="guide/#readable-mirror">How the Readable Mirror works →</a></p>
+            </div>
+            <div class="feature-media">
+              <div class="shot-card">
+                <img src="images/readable-mirror.png" alt="Readable Mirror open in a browser: board and card tree with search on the left, a card's note on the right" data-zoom data-caption="Readable Mirror — every board and card as plain web pages, searchable in any browser.">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tablet & phone -->
+        <div class="devices-block">
+          <div class="section-head">
+            <h2>On your tablet and phone, too</h2>
+            <p>Run Synkban on your own server and add it to the home screen of any tablet or phone — your boards and notes everywhere, still without anyone else's cloud. Long-press to drag cards; if the connection drops, everything on screen and everything you typed stays put.</p>
+            <p><a href="technical/#docker-pwa">How to set it up →</a></p>
+          </div>
+          <div class="devices">
+            <div class="device device--tablet">
+              <img src="images/tablet-notes.png" alt="Synkban in Notes Mode on a tablet: card list and the open note side by side" data-zoom data-caption="Notes Mode on a tablet.">
+            </div>
+            <div class="device device--phone">
+              <img src="images/phone-kanban.png" alt="Synkban in Kanban Mode on a phone, one list at a time" data-zoom data-caption="Kanban Mode on a phone — swipe between lists.">
             </div>
           </div>
         </div>
@@ -301,10 +354,10 @@
 
 
           <article class="bento-card">
-            <h4>Light, Dark &amp; a readable copy</h4>
-            <p>Follow your system's appearance, open straight into your last board, keep your data in any synced folder, and get a regular copy of everything that opens in any browser.</p>
+            <h4>Light, Dark &amp; your own folder</h4>
+            <p>Follow your system's appearance or pick Light or Dark, open straight into your last board, and keep your data in any folder you like — a synced one included.</p>
             <div class="shot-card">
-              <img src="images/settings.png" alt="Settings dialog showing Appearance, startup view, Data folder, and Readable mirror options" data-zoom data-caption="Settings — appearance, startup view, data folder, and Readable Mirror.">
+              <img src="images/settings.png" alt="Settings dialog showing Appearance, startup view, Data folder, and Readable mirror options" data-zoom data-caption="Settings — appearance, startup view, and data folder.">
             </div>
           </article>
         </div>

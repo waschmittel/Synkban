@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onMount, Show, type JSX } from "solid-js";
 import type { Card as CardType, Label, ListWithCards } from "../shared/types";
 import List from "./List";
 import AddForm from "./AddForm";
@@ -6,6 +6,7 @@ import type { SideKey } from "./Card";
 import { tip } from "../shared/platform";
 import { isCardDrag } from "../shared/dragTypes";
 import RenameInput from "./RenameInput";
+import { trackScrollEdges } from "../shared/scrollEdges";
 
 interface Props {
   boardId: string;
@@ -42,6 +43,7 @@ interface Props {
 /// master column (the board's own `List`/`Card`), the selected card beside it.
 export default function NotesView(props: Props) {
   let tabsEl!: HTMLElement;
+  onMount(() => trackScrollEdges(tabsEl));
   const [dropListId, setDropListId] = createSignal<string | null>(null);
   const active = () => props.filtered.find((l) => l.id === props.activeListId);
   const count = (list: ListWithCards) => {

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = resolve(HERE, "..", "..", "docs", "images");
@@ -932,10 +932,12 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
     rmSync(pdfTmp, { recursive: true, force: true });
   }
 
-  // 17. mobile-notes.png (stacked narrow/mobile layout < 760px)
+  // 17. mobile-notes.png (phone: stacked Notes layout < 760px)
   const mobileCtx = await browser.newContext({
-    viewport: { width: 500, height: 880 },
+    viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
     locale: "en-US",
   });
   const mobilePage = await mobileCtx.newPage();
@@ -944,7 +946,50 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
   await expect(mobilePage.locator(".notes-detail .ProseMirror img.editor-image")).toBeVisible();
   await settleUi(mobilePage, 350);
   await mobilePage.screenshot({ path: join(OUT_DIR, "mobile-notes.png") });
+  // 17a. phone-kanban.png (phone: one list per screen, swipe between lists)
+  await mobilePage.goto(`/board/${launch.id}`);
+  await expect(mobilePage.locator(".list").first()).toBeVisible();
+  await settleUi(mobilePage, 350);
+  await mobilePage.screenshot({ path: join(OUT_DIR, "phone-kanban.png") });
   await mobileCtx.close();
+
+  // 17b. tablet-notes.png (portrait tablet: Notes list and note side by side)
+  const tabletCtx = await browser.newContext({
+    viewport: { width: 820, height: 1180 },
+    deviceScaleFactor: 2,
+    hasTouch: true,
+    locale: "en-US",
+  });
+  const tabletPage = await tabletCtx.newPage();
+  await tabletPage.goto(`/board/${archBoard.id}`);
+  await expect(tabletPage.locator(".notes-detail .ProseMirror img.editor-image")).toBeVisible();
+  await tabletPage.locator(".notes-master .card--selected").focus();
+  await settleUi(tabletPage, 350);
+  await tabletPage.screenshot({ path: join(OUT_DIR, "tablet-notes.png") });
+  await tabletCtx.close();
+
+  // 17c. readable-mirror.png (`synkban export`, opened from disk like a user would)
+  const { data_dir: mirrorSource } = await apiJson<{ data_dir: string }>(request, "GET", "/api/settings");
+  const mirrorTmp = mkdtempSync(join(tmpdir(), "synkban-mirror-shot-"));
+  try {
+    const binary = resolve(HERE, "..", "..", "backend", "target", "release",
+      process.platform === "win32" ? "synkban.exe" : "synkban");
+    execFileSync(binary, ["export", mirrorTmp, "--data-dir", mirrorSource]);
+    await page.goto(pathToFileURL(join(mirrorTmp, "index.html")).href);
+    const mirrorCard = page.locator(".card-link", { hasText: "Sync & Storage Architecture" });
+    // Board and list groups start collapsed: open just this card's ancestors.
+    await mirrorCard.evaluate((a) => {
+      for (let d = a.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
+    });
+    await mirrorCard.click();
+    await expect(
+      page.frameLocator("#detail-frame").locator("h1.card-title", { hasText: "Sync & Storage Architecture" }),
+    ).toBeVisible();
+    await settleUi(page, 350);
+    await page.screenshot({ path: join(OUT_DIR, "readable-mirror.png") });
+  } finally {
+    rmSync(mirrorTmp, { recursive: true, force: true });
+  }
 
   // 18. warning-banner.png (last: planted files put the banner on every page)
   const { data_dir } = await apiJson<{ data_dir: string }>(request, "GET", "/api/settings");
