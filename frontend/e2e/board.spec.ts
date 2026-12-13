@@ -1389,10 +1389,10 @@ for (const width of [360, 390]) {
     await expect(page.locator(".list")).toHaveCount(1);
     await fits();
     // Icon-only on phones, still named for screen readers.
-    await expect(page.getByRole("button", { name: "Notes" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Notes", exact: true })).toBeVisible();
     await expect(page.locator(".board-filter-btn .header-btn-text")).toHaveCSS("position", "absolute");
 
-    await page.getByRole("button", { name: "Notes" }).click();
+    await page.getByRole("button", { name: "Notes", exact: true }).click();
     const pane = page.locator(".notes-detail");
     await expect(pane.locator(".modal-title-input")).toHaveValue("Sync & Storage Architecture");
     await fits();
