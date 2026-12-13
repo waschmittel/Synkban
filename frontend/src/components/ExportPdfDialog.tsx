@@ -1,5 +1,5 @@
 import { onCleanup } from "solid-js";
-import { modalDialog } from "../shared/modalDialog";
+import { modalDialog, focusDefault } from "../shared/modalDialog";
 import { dialogKeys } from "../shared/dialogKeys";
 import { tip } from "../shared/platform";
 
@@ -39,7 +39,7 @@ export default function ExportPdfDialog(props: Props) {
         <p>You have unsaved changes. The PDF contains the saved card.</p>
         <div class="unsaved-dialog-actions">
           <button
-            ref={(el) => requestAnimationFrame(() => el.focus())}
+            ref={focusDefault}
             class="btn btn-primary"
             onClick={props.onSaveAndExport}
           >

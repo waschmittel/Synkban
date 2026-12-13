@@ -5,7 +5,7 @@
 /// auto-focus lands (next animation frame).
 
 import { onCleanup } from "solid-js";
-import { modalDialog } from "../shared/modalDialog";
+import { modalDialog, focusDefault } from "../shared/modalDialog";
 import { dialogKeys } from "../shared/dialogKeys";
 import { tip } from "../shared/platform";
 
@@ -49,7 +49,7 @@ export default function ConfirmDialog(props: Props) {
         <p>{props.message}</p>
         <div class="unsaved-dialog-actions">
           <button
-            ref={(el) => !props.danger && requestAnimationFrame(() => el.focus())}
+            ref={(el) => !props.danger && focusDefault(el)}
             class="btn"
             classList={{ "btn-primary": !props.danger, "btn-danger": props.danger }}
             onClick={props.onConfirm}
@@ -57,7 +57,7 @@ export default function ConfirmDialog(props: Props) {
             {props.confirmLabel}
           </button>
           <button
-            ref={(el) => props.danger && requestAnimationFrame(() => el.focus())}
+            ref={(el) => props.danger && focusDefault(el)}
             class="btn btn-cancel"
             onClick={props.onCancel}
             title={tip("Cancel", "Esc")}

@@ -130,6 +130,56 @@ test("modal shortcuts still work after dialog round-trip", async ({ page, reques
   await expect(page.locator(".checklist-add-input")).toBeFocused();
 });
 
+/// Queues rAF callbacks until `flushFrames` — a frame that lands late (slow
+/// CI) after keys the user already pressed.
+const holdFrames = (page: Page) =>
+  page.evaluate(() => {
+    const queue: FrameRequestCallback[] = [];
+    (window as unknown as { flushFrames: () => void }).flushFrames = () =>
+      queue.splice(0).forEach((cb) => cb(performance.now()));
+    window.requestAnimationFrame = (cb) => queue.push(cb);
+  });
+const flushFrames = (page: Page) =>
+  page.evaluate(() => (window as unknown as { flushFrames: () => void }).flushFrames());
+
+// Regression (flaky on macOS CI): the title's deferred auto-focus fired after
+// Accel+L, stole focus from the add input and so collapsed the empty checklist.
+test("a late default focus doesn't undo a shortcut pressed before it", async ({ page, request }) => {
+  const { board } = await seedCard(request, "Late Focus Board");
+  await page.goto(`/board/${board.id}`);
+  await page.locator(".card", { hasText: "Task card" }).focus();
+  await holdFrames(page);
+
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".modal-overlay")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+l");
+  await expect(page.locator(".checklist-add-input")).toBeFocused();
+
+  await flushFrames(page);
+  await expect(page.locator(".checklist-add-input")).toBeFocused();
+});
+
+test("a late default focus doesn't undo Tab in the unsaved dialog", async ({ page, request }) => {
+  const { board } = await seedCard(request, "Late Tab Board");
+  await page.goto(`/board/${board.id}`);
+  await page.locator(".card", { hasText: "Task card" }).click();
+  await page.locator(".modal-title-input").fill("Dirty title");
+  await holdFrames(page);
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".unsaved-overlay")).toBeFocused();
+  // Tab from the dialog container lands on its first button, Save; again → Discard.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  const discard = page.locator(".unsaved-dialog .btn-danger");
+  await expect(discard).toBeFocused();
+
+  await flushFrames(page);
+  await expect(discard).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".modal-overlay")).toHaveCount(0);
+});
+
 test("Accel+S saves; accel+Enter neither saves nor closes", async ({ page, request }) => {
   const { board } = await seedCard(request, "Save Board");
   await page.goto(`/board/${board.id}`);

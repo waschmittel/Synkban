@@ -32,3 +32,16 @@ export function modalDialog(el: HTMLDialogElement): () => void {
     if (el.open && typeof el.close === "function") el.close();
   };
 }
+
+/// Focuses a dialog's default control on the next frame — unless focus has
+/// already moved to another control in the dialog (a fast key such as Tab or a
+/// shortcut beat the frame); stealing it back would undo the user's move.
+export function focusDefault(el: HTMLElement): void {
+  requestAnimationFrame(() => {
+    const dialog = el.closest("dialog");
+    if (!dialog) return;
+    const active = document.activeElement;
+    if (active && active !== dialog && active !== document.body && dialog.contains(active)) return;
+    el.focus();
+  });
+}

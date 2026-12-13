@@ -24,7 +24,7 @@ import { createFileDrop } from "../card/fileDrop";
 import { isFileDrag } from "../shared/dragTypes";
 import { isTypingIn } from "../shared/boardInput";
 import { imageRefIds, stripImageRefs } from "../card/imageRefs";
-import { modalDialog } from "../shared/modalDialog";
+import { modalDialog, focusDefault } from "../shared/modalDialog";
 import { handleMarkdownShortcut } from "../shared/mdInput";
 import { handleIconCodeBackspace, handleIconCodeInput } from "../shared/iconCodes";
 import { accel, hasAccel, hasAccelShift, tip } from "../shared/platform";
@@ -610,7 +610,7 @@ export default function CardDetail(props: Props) {
             </svg>
           </div>
           <input
-            ref={(el) => { titleInputRef = el; if (!pane) requestAnimationFrame(() => el.focus()); }}
+            ref={(el) => { titleInputRef = el; if (!pane) focusDefault(el); }}
             class="modal-title-input"
             type="text"
             value={title()}
