@@ -159,7 +159,18 @@ export function descriptionLines(description: string): string[] {
         return;
       case "lua_block": {
         lines.push(indent + (marker ?? "") + "```lua");
-        for (const l of inline(node).split("\n")) lines.push(indent + l);
+        const values = new Map<number, string>(
+          (Array.isArray(node.attrs?.values) ? node.attrs.values : []).map((v: { line: number; value: string }) => [
+            v.line,
+            v.value,
+          ]),
+        );
+        inline(node)
+          .split("\n")
+          .forEach((l, i) => {
+            const value = values.get(i + 1);
+            lines.push(indent + l + (value === undefined ? "" : `  -- → ${value}`));
+          });
         if (typeof node.attrs?.output === "string" && node.attrs.output.length > 0) {
           for (const l of node.attrs.output.split("\n")) lines.push(indent + "-- → " + l);
         }

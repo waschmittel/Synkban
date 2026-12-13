@@ -576,6 +576,51 @@ fn corner_cases() -> Vec<(&'static str, CardExport)> {
             }];
             e
         }),
+        ("24-lua-calculator", {
+            let lua = |code: &str, output: &str, error: Option<&str>, values: &[(usize, &str)], fresh: bool| {
+                let values: Vec<Value> = values
+                    .iter()
+                    .map(|(line, value)| json!({"line": line, "value": value}))
+                    .collect();
+                let hash = if fresh { fnv1a_32_hex(code) } else { "00000000".into() };
+                json!({
+                    "type": "lua_block",
+                    "attrs": { "output": output, "error": error, "ran_hash": hash, "values": values },
+                    "content": [text_node(code)]
+                })
+            };
+            let long = "local note = \"a long line that has to wrap: the seats are billed monthly, the licences yearly, and the support contract per incident\"";
+            with_description(vec![
+                para("Calculator mode: each line's value after it, in one column:"),
+                lua(
+                    "seats = 8\nprice = 19.99\nmonths = 3\n\nseats * price * months\nmath.floor(seats * price * months * 1.19)\n{ seats, months }\n\"Q3\"",
+                    "",
+                    None,
+                    &[(1, "8"), (2, "19.99"), (3, "3"), (5, "479.76"), (6, "570"), (7, "{ 8, 3 }"), (8, "Q3")],
+                    true,
+                ),
+                para("A single expression:"),
+                lua("1 + 2 * 3", "", None, &[(1, "7")], true),
+                para("A long line wraps like code; its long value goes below it:"),
+                lua(
+                    &format!("{long}\n#note\nnote:upper():sub(1, 59)"),
+                    "",
+                    None,
+                    &[(1, "a long line that has to wrap: the seats are billed monthly, the licences yearly, and the support contract per incident"), (2, "118"), (3, "A LONG LINE THAT HAS TO WRAP: THE SEATS ARE BILLED MONTHLY,")],
+                    true,
+                ),
+                para("Values, printed output and an error together:"),
+                lua(
+                    "rate = 0.19\nprint(\"net: \" .. 100)\n100 * (1 + rate)\nprint(\"gross: \" .. 100 * (1 + rate))\nerror(\"no currency\")",
+                    "net: 100\ngross: 119.0",
+                    Some("Line 5: no currency"),
+                    &[(1, "0.19"), (3, "119.0")],
+                    true,
+                ),
+                para("Edited after the last run (outdated), a value beyond the code ignored:"),
+                lua("hours = 7.5\nhours * 5", "", None, &[(1, "7"), (2, "35"), (3, "gone")], false),
+            ])
+        }),
     ];
     // Unless a case sets its own title, the file name is the title.
     cases

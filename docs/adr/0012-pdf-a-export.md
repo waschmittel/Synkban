@@ -9,6 +9,7 @@ Archivable output without a headless browser or system libraries. **Conformance 
 ## Content and rules
 
 - Title (bold/italic), `Board: … · Status: <creation date> UTC`, label chips, due date, description (headings, paragraphs with marks/highlights/links, nested lists, quote, alert blocks, code block, Lua blocks, tables, footnotes), checklist (☑/☐), attachment list and image thumbnails.
+- Lua blocks (ADR-0028) print calculator line values muted after their code lines (`→ value`) in one column; lines that wrap or end past 2/3 of the width don't move the column, and a value that doesn't fit goes below its line at that column, wrapped like code (example `24-lua-calculator`).
 - PDF/A constraints: all fonts embedded and subsetted; unknown characters become `?` (`.notdef` is forbidden); no image interpolation; no embedded files.
 - **Fonts are in the binary** (`include_bytes!` from `backend/fonts/`, licences alongside; the `Dockerfile` copies the dir): DejaVu Sans ×4 + Mono, Noto Emoji (monochrome), Noto Sans Arabic/Hebrew/Devanagari/Thai, and the colour Synkban Icons (ADR-0041, Type 3 in the PDF). **No CJK** (10–18 MB per language) — it prints `?`. Variable Noto fonts are pinned to wght 400 for drawing and measuring.
 - **Fallback per character:** Synkban Icons for its eight icons → the style's face → `FALLBACKS` → `?`. ZWJ, variation selectors and skin-tone modifiers are dropped. Widths come from rustybuzz shaping. RTL runs draw right-to-left; a paragraph that starts RTL is right-aligned; mixed lines are not full bidi.

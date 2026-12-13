@@ -20,6 +20,9 @@ importers:
       prosemirror-gapcursor:
         specifier: ^1.4.1
         version: 1.4.1
+      prosemirror-history:
+        specifier: ^1.5.3
+        version: 1.5.3
       prosemirror-inputrules:
         specifier: ^1.7.0
         version: 1.7.0
@@ -769,8 +772,8 @@ packages:
   prosemirror-gapcursor@1.4.1:
     resolution: {integrity: sha512-pMdYaEnjNMSwl11yjEGtgTmLkR08m/Vl+Jj443167p9eB3HVQKhYCc4gmHVDsLPODfZfjr/MmirsdyZziXbQKw==}
 
-  prosemirror-history@1.5.2:
-    resolution: {integrity: sha512-/VCI9OUPT69PzzoKmLJ6xLTkMCXmpt/M6/tOlctR5DjSAinniYgjkw6Ao/Obmq/f5mG5csTQi6a9AWhwFVLSNA==}
+  prosemirror-history@1.5.3:
+    resolution: {integrity: sha512-eVxyydMxDLDud1kfuLjv6TgNeu0gsjoSSZC88gRlZezUblmfhOjPPBI2Xe26619EwlO/0vdeeyio7DQTXj8GrA==}
 
   prosemirror-inputrules@1.7.0:
     resolution: {integrity: sha512-8osbijqTD9BtFWbtWbrJ47zvwwiC4/+Y993VzCKRYjPw3jK+CixvRlFu7UgT6mExqPnu12WOh+IF9l6921vqhA==}
@@ -1585,7 +1588,7 @@ snapshots:
       prosemirror-commands: 1.7.2
       prosemirror-dropcursor: 1.8.4
       prosemirror-gapcursor: 1.4.1
-      prosemirror-history: 1.5.2
+      prosemirror-history: 1.5.3
       prosemirror-inputrules: 1.7.0
       prosemirror-keymap: 1.2.3
       prosemirror-menu: 1.3.2
@@ -1599,7 +1602,7 @@ snapshots:
       prosemirror-state: 1.4.4
       prosemirror-view: 1.44.3
 
-  prosemirror-history@1.5.2:
+  prosemirror-history@1.5.3:
     dependencies:
       prosemirror-state: 1.4.4
       prosemirror-transform: 1.12.7
@@ -1620,7 +1623,7 @@ snapshots:
     dependencies:
       crelt: 1.0.7
       prosemirror-commands: 1.7.2
-      prosemirror-history: 1.5.2
+      prosemirror-history: 1.5.3
       prosemirror-state: 1.4.4
 
   prosemirror-model@1.25.13:

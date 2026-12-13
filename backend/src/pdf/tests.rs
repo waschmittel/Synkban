@@ -1117,6 +1117,97 @@ fn lua_blocks_render_header_code_output_outdated_and_errors() {
 }
 
 #[test]
+fn lua_values_sit_muted_in_one_column_after_their_lines() {
+    let long = format!("local s = \"{}\"", "x".repeat(150));
+    let code = format!("price = 19.99\nqty = 3\nprice * qty\n{long}\n#s\n\nprint(qty)");
+    let hash = fnv1a_32_hex(&code);
+    let e = with_description(vec![json!({
+        "type": "lua_block",
+        "attrs": { "output": "3", "error": "Line 9: boom", "ran_hash": hash, "values": [
+            { "line": 1, "value": "19.99" },
+            { "line": 2, "value": "3" },
+            { "line": 3, "value": "59.97" },
+            { "line": 4, "value": "y".repeat(300) },
+            { "line": 5, "value": "161" },
+            { "line": 9, "value": "beyond the code" },
+        ] },
+        "content": [text_node(&code)]
+    })]);
+    let (l, pdf) = build(&e);
+    assert_pdfa(&pdf);
+    assert_in_bounds(&l, true);
+    let ops: Vec<(f32, f32, Rgb, &str)> = l.pages[0]
+        .iter()
+        .filter_map(|op| match op {
+            Op::Text {
+                x,
+                y,
+                color,
+                text,
+                face: Face::Mono,
+                ..
+            } => Some((*x, *y, *color, text.as_str())),
+            _ => None,
+        })
+        .collect();
+    let find = |t: &str| {
+        *ops.iter()
+            .find(|o| o.3 == t)
+            .unwrap_or_else(|| panic!("{t}: {ops:?}"))
+    };
+    let (price, qty, product, length) = (
+        find("price = 19.99"),
+        find("qty = 3"),
+        find("price * qty"),
+        find("#s"),
+    );
+    let values = [find("→ 19.99"), find("→ 3"), find("→ 59.97"), find("→ 161")];
+    for (code, value) in [price, qty, product, length].iter().zip(&values) {
+        assert_eq!(code.1, value.1, "{} on the row of {}", value.3, code.3);
+        assert!(value.0 > code.0, "{} after {}", value.3, code.3);
+        assert_eq!(value.2, MUTED, "{}", value.3);
+    }
+    assert!(
+        values.iter().all(|v| v.0 == values[0].0),
+        "one column: {values:?}"
+    );
+    // The over-long line's value goes below it, at the column, wrapped.
+    let long_value: Vec<_> = ops.iter().filter(|o| o.3.contains("yyy")).collect();
+    assert!(long_value.len() >= 2, "{long_value:?}");
+    assert!(long_value[0].3.starts_with("→ y"));
+    assert!(long_value
+        .iter()
+        .all(|o| o.0 == values[0].0 && o.2 == MUTED));
+    let long_code_y = ops.iter().rfind(|o| o.3.contains("xxx")).unwrap().1;
+    assert!(long_value[0].1 > long_code_y && long_value[0].1 < length.1);
+    let txt = all_text(&l);
+    assert!(!txt.contains("beyond the code"), "{txt}");
+    assert!(
+        txt.contains("→ 3") && txt.contains("! Line 9: boom"),
+        "{txt}"
+    );
+    assert!(!txt.contains("no output"), "{txt}");
+}
+
+#[test]
+fn lua_values_alone_show_no_empty_output_line() {
+    let code = "1 + 2 * 3";
+    let e = with_description(vec![json!({
+        "type": "lua_block",
+        "attrs": { "output": "", "error": null, "ran_hash": fnv1a_32_hex(code),
+                   "values": [{ "line": 1, "value": "7" }] },
+        "content": [text_node(code)]
+    })]);
+    let (l, _) = build(&e);
+    let txt = all_text(&l);
+    assert!(txt.contains("1 + 2 * 3 → 7"), "{txt}");
+    assert!(
+        !txt.contains("no output") && !txt.contains("outdated"),
+        "{txt}"
+    );
+}
+
+#[test]
 fn heading_levels_and_empty_headings() {
     let e = with_description(vec![
         json!({"type": "heading", "attrs": {"level": 1}, "content": [text_node("H1")]}),

@@ -145,6 +145,15 @@ fn lua(code: &str, output: Option<&str>, error: Option<&str>, ran_hash: Option<&
     )
 }
 
+/// A fresh calculator-mode run (ADR-0028).
+fn lua_calc(code: &str, output: &str, error: Option<&str>, values: Value) -> Value {
+    node(
+        "lua_block",
+        json!({"output": output, "error": error, "ran_hash": fnv1a_32_hex(code), "values": values}),
+        vec![t(code)],
+    )
+}
+
 fn doc(blocks: Vec<Value>) -> String {
     json!({"type": "doc", "content": blocks}).to_string()
 }
@@ -501,6 +510,37 @@ fn lua_doc() -> String {
             Some(&fnv1a_32_hex(html_code)),
         ),
         lua("", Some("empty code"), None, Some(&fnv1a_32_hex(""))),
+        lua_calc(
+            "price = 19.99\nqty = 3\n\nprice * qty\n\t\"<tab & quote>\"",
+            "",
+            None,
+            json!([
+                {"line": 1, "value": "19.99"},
+                {"line": 2, "value": "3"},
+                {"line": 4, "value": "59.97"},
+                {"line": 5, "value": "<tab & \"quote\">"},
+                {"line": 9, "value": "beyond the code"},
+            ]),
+        ),
+        lua_calc("1 + 2 * 3", "", None, json!([{"line": 1, "value": "7"}])),
+        lua_calc(
+            &format!("local s = \"{}\"\n#s", "x".repeat(70)),
+            "",
+            None,
+            json!([{"line": 1, "value": "long line"}, {"line": 2, "value": "70"}]),
+        ),
+        lua_calc(
+            "rate = 0.19\nprint(100 * (1 + rate))\nerror(\"no currency\")",
+            "119.0",
+            Some("Line 3: no currency"),
+            json!([{"line": 1, "value": "0.19"}]),
+        ),
+        lua_calc(
+            "x = 1",
+            "",
+            Some("Line 1: boom"),
+            json!([{"line": 1, "value": "1"}]),
+        ),
     ])
 }
 

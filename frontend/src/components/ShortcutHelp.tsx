@@ -228,7 +228,6 @@ export const TABS: { id: HelpContext; label: string; groups: Group[] }[] = [
           [[k(A, "Z")], "Undo"],
           [[k(A, "Shift", "Z"), k(A, "Y")], "Redo"],
           [[k("Shift", "Enter"), k(A, "Enter")], "Line break (code block: exit below)"],
-          [[k(A, "Enter")], "In a Lua block: run it (Shift+Enter exits below)"],
           [[k(A, "Enter")], "At a footnote reference or definition: jump to footnote / back"],
           [[k(A, "K"), k("Right-click")], "Editor menu: link, code, highlight, image, footnote, style, table, alert"],
           [[k("Esc")], "Close the menu / search bar, else leave the card"],
@@ -259,7 +258,17 @@ export const TABS: { id: HelpContext; label: string; groups: Group[] }[] = [
           [[k("Enter")], "In a code / Lua block on a blank trailing line: exit below"],
           [[k("⌫")], "In an empty code / Lua block: turn into plain text"],
           [[k("Tab"), k("Shift", "Tab")], "In a code / Lua block: indent / unindent line(s)"],
-          [[k("Tab"), k("Enter"), k("Esc")], "In a Lua block: accept / close autocomplete"],
+          [[k("Enter")], "In a code / Lua block: new line keeps the indentation"],
+        ],
+      },
+      {
+        title: "Lua blocks",
+        rows: [
+          [[k(A, "Enter")], "Run the block (Shift+Enter exits below)"],
+          [[k(A, "Shift", "Enter")], "Run all Lua blocks of the card"],
+          [[k("Tab"), k(A, "Shift", "Space")], "Show completions with docs (Tab right after a name)"],
+          [[k("Tab"), k("Enter"), k("Esc")], "In the completions: accept (Enter after ↑↓) / close"],
+          [[k(A, "K"), k("Right-click")], "Lua menu: run, snippets, docs, comment, copy or insert result, delete"],
         ],
       },
       {

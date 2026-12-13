@@ -56,20 +56,43 @@ export const insertParagraphAbove: Command = insertParagraph("before");
 export const insertParagraphBelow: Command = insertParagraph("after");
 
 /// Pressing Enter on an already-blank trailing line at the end of a code block
-/// strips the two trailing newlines and exits into a paragraph below.
+/// strips the two trailing blank lines (indentation included) and exits into
+/// a paragraph below.
 export const exitCodeOnTripleEnter: Command = (state, dispatch) => {
   if (!(state.selection instanceof TextSelection) || !state.selection.empty) return false;
   const { $head, $anchor } = state.selection;
   if (!$head.parent.type.spec.code || !$head.sameParent($anchor)) return false;
   const text = $head.parent.textContent;
-  if ($head.parentOffset !== text.length || !text.endsWith("\n\n")) return false;
+  const blankTail = /\n[ \t]*\n[ \t]*$/.exec(text);
+  if ($head.parentOffset !== text.length || !blankTail) return false;
   const above = $head.node(-1);
   const after = $head.indexAfter(-1);
   const paragraph = state.schema.nodes.paragraph;
   if (!above.canReplaceWith(after, after, paragraph)) return false;
   if (dispatch) {
-    const tr = state.tr.delete($head.pos - 2, $head.pos);
+    const tr = state.tr.delete($head.start() + blankTail.index, $head.pos);
     dispatch(insertWithCaret(tr, tr.mapping.map($head.after()), paragraph.create()).scrollIntoView());
+  }
+  return true;
+};
+
+/// Enter in a code or Lua block starts the new line with the current line's
+/// indentation. With the caret in a line's indentation (or on a blank line)
+/// the whole line moves down instead, so no trailing whitespace is left.
+export const newlineKeepIndent: Command = (state, dispatch) => {
+  const sel = state.selection;
+  if (!(sel instanceof TextSelection) || !sel.$from.parent.type.spec.code || !sel.$from.sameParent(sel.$to)) return false;
+  const { $from } = sel;
+  const text = $from.parent.textContent;
+  const lineStart = text.lastIndexOf("\n", $from.parentOffset - 1) + 1;
+  const before = text.slice(lineStart, $from.parentOffset);
+  const indent = /^[ \t]*/.exec(before)![0];
+  if (dispatch) {
+    const tr =
+      sel.empty && before === indent
+        ? state.tr.insertText("\n", $from.start() + lineStart)
+        : state.tr.insertText(`\n${indent}`, sel.from, sel.to);
+    dispatch(tr.scrollIntoView());
   }
   return true;
 };
@@ -227,7 +250,7 @@ export function clampGapCursor(dir: -1 | 1): Command {
 export const blockEscapeKeymap = keymap({
   Tab: indentCodeBlock(1),
   "Shift-Tab": chainCommands(indentCodeBlock(-1), liftContainerOnShiftTab),
-  Enter: exitCodeOnTripleEnter,
+  Enter: chainCommands(exitCodeOnTripleEnter, newlineKeepIndent),
   Backspace: chainCommands(undoInputRule, clearEmptyCodeBlock, liftEmptyQuoteOrAlert),
   ArrowUp: clampGapCursor(-1),
   ArrowLeft: clampGapCursor(-1),

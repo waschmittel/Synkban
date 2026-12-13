@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { DOMParser } from "prosemirror-model";
+import { DOMParser, DOMSerializer } from "prosemirror-model";
 import { describe, it, expect } from "vitest";
 import { docFromDescription, schema, sanitizeLinkHref, validateDescription } from "./proseEditor";
 import { schemaSpec } from "./schema";
@@ -66,17 +66,39 @@ describe("lua_block nodes", () => {
       type: "doc",
       content: [{
         type: "lua_block",
-        attrs: { output: "=> 3", error: null, ran_hash: "deadbeef" },
-        content: [{ type: "text", text: "return 1 + 2" }],
+        attrs: { output: "", error: null, ran_hash: "deadbeef", values: [{ line: 1, value: "3" }] },
+        content: [{ type: "text", text: "1 + 2" }],
       }],
     };
     const doc = docFromDescription(JSON.stringify(json));
     expect(doc.toJSON()).toEqual(json);
 
+    const html = DOMSerializer.fromSchema(schema).serializeFragment(doc.content);
     const el = document.createElement("div");
-    el.innerHTML = '<pre data-lua="" data-output="=> 3" data-ran-hash="deadbeef"><code>return 1 + 2</code></pre>';
-    const parsed = DOMParser.fromSchema(schema).parse(el);
-    expect(parsed.toJSON()).toEqual(json);
+    el.append(html);
+    expect(el.innerHTML).toBe(
+      '<pre data-lua="" data-output="" data-ran-hash="deadbeef" data-values="[{&quot;line&quot;:1,&quot;value&quot;:&quot;3&quot;}]"><code>1 + 2</code></pre>',
+    );
+    expect(DOMParser.fromSchema(schema).parse(el).toJSON()).toEqual(json);
+
+    // Pasted HTML with broken values keeps the code and drops them.
+    el.innerHTML = '<pre data-lua="" data-values="[{&quot;line&quot;:0}]"><code>x</code></pre>';
+    expect(DOMParser.fromSchema(schema).parse(el).toJSON().content[0].attrs.values).toBeNull();
+    el.innerHTML = '<pre data-lua="" data-values="nope"><code>x</code></pre>';
+    expect(DOMParser.fromSchema(schema).parse(el).toJSON().content[0].attrs.values).toBeNull();
+  });
+
+  it("rejects malformed line values", () => {
+    const withValues = (values: unknown) =>
+      JSON.stringify({
+        type: "doc",
+        content: [{ type: "lua_block", attrs: { output: null, error: null, ran_hash: null, values }, content: [] }],
+      });
+    expect(() => validateDescription(withValues([{ line: 1, value: "a" }]))).not.toThrow();
+    expect(() => validateDescription(withValues(null))).not.toThrow();
+    for (const bad of [{}, [{ line: 0, value: "a" }], [{ line: 1.5, value: "a" }], [{ line: 1, value: 2 }], [{ line: 1, value: "a", x: 1 }]]) {
+      expect(() => validateDescription(withValues(bad))).toThrow();
+    }
   });
 });
 

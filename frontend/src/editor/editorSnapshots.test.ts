@@ -13,6 +13,7 @@ vi.hoisted(() => Object.defineProperty(navigator, "platform", { value: "Linux x8
 import { createCardEditor, docFromDescription } from "./proseEditor";
 import { closeActiveFloatingPopup } from "../shared/floatingPopup";
 import { openEditorMenu } from "./editorMenu";
+import { openLuaSnippetPicker } from "./lua/luaSnippetPicker";
 import { openHighlightPicker, openHighlightSwatchPopover } from "./highlights";
 import { openAlertPicker } from "./alerts";
 import { openStatusIconPicker } from "./iconCodes";
@@ -233,6 +234,14 @@ describe("editor DOM goldens", () => {
     ["table", doc(PLAIN_TABLE), "Apple", 1, 0],
     ["matrix", doc(MATRIX), "x", 0, 0],
     ["footnote-def", doc(p(t("ref"), fnRef("a")), { type: "footnote_list", content: [fnDef("a", "the note")] }), "the note", 1, 0],
+    ["lua", doc(lua("x = 1\nmath.floor(x)")), "floor", 2, 0],
+    [
+      "lua-error",
+      doc(lua("y = 1\nx + y", { output: "", error: "Line 2: attempt to perform arithmetic on a nil value (global 'x')", values: [{ line: 1, value: "1" }] })),
+      "y = 1",
+      5,
+      0,
+    ],
   ];
   for (const [name, d, text, at, len] of menuCases) {
     it(`Accel+K menu: ${name}`, async () => {
@@ -244,6 +253,15 @@ describe("editor DOM goldens", () => {
   }
 
   // --- Pickers ----------------------------------------------------------------
+
+  it("Lua snippet picker (Accel+K → S), unfiltered and filtered", async () => {
+    const { view } = mount(doc(lua("")));
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
+    openLuaSnippetPicker(view);
+    await golden("lua-snippet-picker", $(".lua-snippet-menu"));
+    for (const key of "bill") document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    await golden("lua-snippet-picker-filtered", $(".lua-snippet-menu"));
+  });
 
   it("highlight picker (Accel+K → G) and swatch popover on blue text", async () => {
     const { view } = mount(doc(p(t("plain "), t("blue", [hl("blue")]))));
@@ -318,6 +336,26 @@ describe("editor DOM goldens", () => {
       ),
     );
     await golden("lua-blocks", view.dom);
+  });
+
+  it("Lua block calculator values, error line and hint", async () => {
+    const calc = "price = 20\nprice * 3\n\nprice / 0";
+    const typo = "price = 20\ntotal = pricee * 2";
+    const { view } = mount(
+      doc(
+        lua(calc, {
+          output: "",
+          ran_hash: hashLuaCode(calc),
+          values: [{ line: 2, value: "60" }, { line: 4, value: "inf" }, { line: 9, value: "past the code" }],
+        }),
+        lua(calc + " ", { output: "", ran_hash: hashLuaCode(calc), values: [{ line: 2, value: "60" }] }),
+        lua(typo, {
+          error: "Line 2: attempt to perform arithmetic on a nil value (global 'pricee')",
+          ran_hash: hashLuaCode(typo),
+        }),
+      ),
+    );
+    await golden("lua-calculator", view.dom);
   });
 
   it("footnotes: numbering by first reference, repeated refs, orphan defs", async () => {

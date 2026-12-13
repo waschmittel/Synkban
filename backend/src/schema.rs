@@ -82,6 +82,7 @@ enum AttrType {
     LinkHref,
     HighlightColor,
     AlertKind,
+    LuaValues,
 }
 
 impl AttrType {
@@ -97,6 +98,7 @@ impl AttrType {
             "link_href" => Self::LinkHref,
             "highlight_color" => Self::HighlightColor,
             "alert_kind" => Self::AlertKind,
+            "lua_values" => Self::LuaValues,
             other => panic!("unknown attribute type in schema.json: {other}"),
         }
     }
@@ -261,6 +263,9 @@ impl CompiledSchema {
             AttrType::AlertKind => val
                 .as_str()
                 .is_some_and(|s| self.allowed_alert_kinds.contains(s)),
+            AttrType::LuaValues => {
+                val.is_null() || val.as_array().is_some_and(|a| a.iter().all(is_lua_value))
+            }
         }
     }
 
@@ -423,6 +428,18 @@ impl CompiledSchema {
 }
 
 /// The first key of a node/mark object outside `allowed`.
+/// `{ line, value }`, exactly those keys, `line` an integer ≥ 1 (ADR-0028).
+/// Like the editor's `Number.isInteger`, `1.0` counts as an integer.
+fn is_lua_value(v: &Value) -> bool {
+    v.as_object().is_some_and(|o| {
+        o.len() == 2
+            && o.get("line")
+                .and_then(Value::as_f64)
+                .is_some_and(|n| n >= 1.0 && n.fract() == 0.0)
+            && o.get("value").is_some_and(Value::is_string)
+    })
+}
+
 fn unknown_key<'a>(obj: &'a serde_json::Map<String, Value>, allowed: &[&str]) -> Option<&'a str> {
     obj.keys()
         .map(String::as_str)
@@ -854,6 +871,11 @@ mod tests {
                     "content": [{ "type": "text", "text": "return 1 + 2" }]
                 },
                 {
+                    "type": "lua_block",
+                    "attrs": { "output": "", "error": null, "ran_hash": "deadbeef", "values": [{ "line": 1, "value": "7" }] },
+                    "content": [{ "type": "text", "text": "1 + 2 * 3" }]
+                },
+                {
                     "type": "bullet_list",
                     "content": [{
                         "type": "list_item",
@@ -1140,6 +1162,50 @@ mod tests {
             "type": "doc",
             "content": [{ "type": "alert", "attrs": { "kind": "note" }, "content": [] }]
         }));
+    }
+
+    #[test]
+    fn validates_lua_values_like_the_editor() {
+        let lua = |attrs: Value| {
+            json!({
+                "type": "doc",
+                "content": [{ "type": "lua_block", "attrs": attrs, "content": [{ "type": "text", "text": "x = 1\nx * 2" }] }]
+            })
+        };
+        let values =
+            |v: Value| lua(json!({ "output": "", "error": null, "ran_hash": "0", "values": v }));
+        ok(lua(json!({ "output": "", "ran_hash": "0" })));
+        for v in [
+            json!(null),
+            json!([]),
+            json!([{ "line": 1, "value": "1" }, { "line": 2, "value": "2" }]),
+            // As in the editor: not checked against the code, order or duplicates.
+            json!([{ "line": 99, "value": "" }, { "line": 2, "value": "a" }, { "line": 2, "value": "b" }]),
+            // `Number.isInteger(1.0)`.
+            json!([{ "line": 1.0, "value": "1" }]),
+        ] {
+            ok(values(v));
+        }
+        for v in [
+            json!({ "line": 1, "value": "1" }),
+            json!("[]"),
+            json!(1),
+            json!([null]),
+            json!([[1, "1"]]),
+            json!([{ "line": 0, "value": "1" }]),
+            json!([{ "line": -1, "value": "1" }]),
+            json!([{ "line": 1.5, "value": "1" }]),
+            json!([{ "line": "1", "value": "1" }]),
+            json!([{ "line": 1, "value": 1 }]),
+            json!([{ "line": 1, "value": null }]),
+            json!([{ "line": 1 }]),
+            json!([{ "value": "1" }]),
+            json!([{ "line": 1, "value": "1", "extra": true }]),
+            json!([{ "line": 1, "extra": "1" }]),
+            json!([{ "line": 1, "value": "1" }, { "line": 0, "value": "2" }]),
+        ] {
+            err(values(v));
+        }
     }
 
     /// The lenient read model (`doc`) encodes the same allow-lists.

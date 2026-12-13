@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { luaCompletionsAt, tokenizeLua, type LuaToken } from "./luaSyntax";
+import { luaCompletionsAt, luaNameAt, tokenizeLua, type LuaToken } from "./luaSyntax";
 
 const kinds = (code: string) => tokenizeLua(code).map((t) => [t.type, t.text]);
 
@@ -86,7 +86,9 @@ describe("luaCompletionsAt", () => {
   });
 
   it("offers stdlib members after a module dot", () => {
-    expect(labels("string.su")).toEqual(["sub"]);
+    expect(luaCompletionsAt("string.su", 9)!.items).toEqual([
+      { label: "sub", insert: "sub", kind: "builtin", detail: "string.sub(s, i [, j])", docKey: "string.sub" },
+    ]);
     expect(luaCompletionsAt("x = table.", 10)).toMatchObject({ from: 10, to: 10 });
   });
 
@@ -104,5 +106,45 @@ describe("luaCompletionsAt", () => {
   it("ignores the identifier being typed as a local", () => {
     expect(labels("local abc = 1\nab")).toEqual(["abc"]);
     expect(labels("local abcd\nlocal ab")).toBeUndefined();
+  });
+});
+
+describe("luaCompletionsAt (explicit: Tab after a name, shortcut, menu)", () => {
+  const explicit = (code: string, offset = code.length) =>
+    luaCompletionsAt(code, offset, { explicit: true })?.items.map((i) => i.label);
+
+  it("offers everything with nothing typed, and after one letter", () => {
+    const all = explicit("local price = 1\n");
+    expect(all).toContain("price");
+    expect(all).toContain("round");
+    expect(all).toContain("while");
+    expect(explicit("p")).toEqual(expect.arrayContaining(["print", "percent", "pairs"]));
+    expect(luaCompletionsAt("p", 1)).toBeNull();
+  });
+
+  it("keeps an exact match and offers it after declaration keywords too", () => {
+    expect(explicit("math.floor")).toEqual(["floor"]);
+    expect(explicit("local pri")).toContain("print");
+  });
+
+  it("still offers nothing inside strings and comments", () => {
+    expect(luaCompletionsAt('"ab', 3, { explicit: true })).toBeNull();
+    expect(luaCompletionsAt("-- ab", 5, { explicit: true })).toBeNull();
+  });
+});
+
+describe("luaNameAt", () => {
+  it("finds the name touching the caret, before, inside or after it", () => {
+    const code = "x = math.floor(2.5)";
+    expect(luaNameAt(code, 9)).toEqual({ label: "floor", to: 14 });
+    expect(luaNameAt(code, 11)).toEqual({ label: "floor", to: 14 });
+    expect(luaNameAt(code, 14)).toEqual({ label: "floor", to: 14 });
+    expect(luaNameAt(code, 4)).toEqual({ label: "math", to: 8 });
+  });
+
+  it("is null between names and in strings or comments", () => {
+    expect(luaNameAt("x = 1", 3)).toBeNull();
+    expect(luaNameAt('s = "abc"', 6)).toBeNull();
+    expect(luaNameAt("-- note", 5)).toBeNull();
   });
 });

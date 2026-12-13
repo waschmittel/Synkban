@@ -118,14 +118,38 @@ fn lua(v: &Value) -> LuaBlock {
     let code = text_of(children(v));
     let output = attr_string(v, "output");
     let error = attr_string(v, "error");
-    let has_result = output.is_some() || error.is_some();
+    let values = lua_values(attr(v, "values"), code.split('\n').count());
+    let has_result = output.is_some() || error.is_some() || !values.is_empty();
     let stale = has_result && attr_str(v, "ran_hash") != Some(fnv1a_32_hex(&code).as_str());
     LuaBlock {
         code,
         output,
         error,
+        values,
         stale,
     }
+}
+
+/// Entries without an integer `line` in `1..=lines` or a string `value` are
+/// dropped (other keys ignored), the first per line wins, line breaks in a
+/// value become spaces.
+fn lua_values(v: Option<&Value>, lines: usize) -> Vec<LuaValue> {
+    let mut by_line = std::collections::BTreeMap::new();
+    for e in v.and_then(Value::as_array).into_iter().flatten() {
+        let line = e
+            .get("line")
+            .and_then(Value::as_f64)
+            .filter(|n| n.fract() == 0.0 && (1.0..=lines as f64).contains(n));
+        if let (Some(line), Some(value)) = (line, e.get("value").and_then(Value::as_str)) {
+            by_line
+                .entry(line as usize)
+                .or_insert_with(|| value.replace(['\r', '\n'], " "));
+        }
+    }
+    by_line
+        .into_iter()
+        .map(|(line, value)| LuaValue { line, value })
+        .collect()
 }
 
 /// Inline nodes that aren't valid (non-string text, no text at all) are

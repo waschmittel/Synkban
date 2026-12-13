@@ -57,7 +57,10 @@
 | **Label Merge** | Renaming a **Label** onto another's name, after a confirmation: one label remains, all cards carry it; not undoable (ADR-0014) | — |
 | **Editor Menu** | The context-sensitive `Accel+K` popup in the description editor: link, code, text style, table (ADR-0016) | Table menu, command palette |
 | **Text Style** | Block type of a description paragraph: Plain text, Code block, Lua block, Heading 1–3 (never "H1") | Block type, format |
-| **Lua Block** | Runnable Lua 5.4 scratchpad block (`lua_block`, ADR-0028) for short calculations and note helpers; runs on demand in a sandboxed Web Worker and persists `{ output, error, ran_hash }` | Script block, macro |
+| **Lua Block** | Runnable Lua 5.4 scratchpad block (`lua_block`, ADR-0028) for short calculations and note helpers; runs on demand in a sandboxed Web Worker and persists `{ output, error, ran_hash, values }` | Script block, macro |
+| **Line Value** | Calculator mode of a Lua Block: the value of a top-level expression line (or a computed `x = …`), shown after that line and persisted in `values` | Inline result, annotation |
+| **Lua Snippet** | Ready-made code from the Lua menu's snippet picker: a *Calculation* (its value selected to type over) or a *Lua basic*, appended to the end of the current Lua Block; `luaSnippets.ts` | Template, cheat sheet |
+| **Lua Helper** | Built-in function every Lua Block can call (`sum`, `round`, `days_until`, …; `luaPrelude.ts`); what it returns never changes | Prelude function, macro |
 | **Footnote** | A numbered reference (`footnote_ref`) in the description linked by id to a definition (`footnote_def`) pinned at the bottom (`footnote_list`); ordered by first reference in the editor, restarting per page in exported PDFs (ADR-0030) | Endnote |
 | **Icon Code** | One of eight typed codes (`(/)`, `(x)`, `(+)`, `(-)`, `(i)`, `(?)`, `(!)`, `(*)`) that turns into a **Status Icon** in the description or a card title (ADR-0041) | Emoticon, shortcode |
 | **Status Icon** | The Unicode character an **Icon Code** inserts (✅ ❌ ➕ ⛔ ℹ ❓ ⚠ ⭐), drawn everywhere by the bundled colour font Synkban Icons (ADR-0041) | Emoji, smiley |

@@ -4,11 +4,14 @@ use super::blocks::Frame;
 use super::fonts::Face;
 use super::layout::{lines_to_keep, Align, Layout};
 use super::style::*;
-use super::wrap::{Line, Seg};
+use super::wrap::{line_width, Line, Seg};
 use crate::doc::LuaBlock;
 
 /// Left and right padding inside the shaded rows.
 const PAD: f32 = 5.0;
+/// Code lines ending past this share of the width don't move the column of
+/// calculator values (nor do wrapped ones).
+const VALUE_COLUMN_MAX: f32 = 2.0 / 3.0;
 
 impl Layout {
     pub fn code_block(&mut self, code: &str, f: Frame) {
@@ -20,8 +23,8 @@ impl Layout {
         self.code_rows(&rows, f);
     }
 
-    /// Header row, code, then the saved result (marked outdated when the code
-    /// changed since it ran).
+    /// Header row, code with its calculator values, then the saved result
+    /// (marked outdated when the code changed since it ran).
     pub fn lua_block(&mut self, lua: &LuaBlock, f: Frame) {
         let width = f.w - 2.0 * PAD;
         let header = self
@@ -33,7 +36,7 @@ impl Layout {
             vec![Seg::plain(header, Face::Mono, header_w, MUTED)],
         )];
         rows.extend(
-            self.code_lines(&lua.code, width)
+            self.lua_code_lines(lua, width)
                 .into_iter()
                 .map(|line| (CODE_BG, line)),
         );
@@ -44,6 +47,60 @@ impl Layout {
             rows.extend(self.result_rows(&err, width, ERROR));
         }
         self.code_rows(&rows, f);
+    }
+
+    /// Code with each line's value muted after it, `→ `-prefixed. Values
+    /// share one column, right after the longest valued line that neither
+    /// wraps nor ends past `VALUE_COLUMN_MAX`; one that doesn't fit after its
+    /// line goes below it, at that column (at least two characters in),
+    /// wrapped.
+    fn lua_code_lines(&self, lua: &LuaBlock, width: f32) -> Vec<Line> {
+        let gap = self.fonts.width(Face::Mono, "  ", CODE_SIZE);
+        let lines: Vec<(Vec<Line>, Option<String>)> = lua
+            .lines()
+            .map(|(code, value)| {
+                let value =
+                    value.map(|v| self.fonts.sanitize(Face::Mono, &format!("\u{2192} {v}")));
+                (self.code_lines(code, width), value)
+            })
+            .collect();
+        let end = |code: &[Line]| code.last().map_or(0.0, |l| line_width(l));
+        let col = lines
+            .iter()
+            .filter(|(code, v)| v.is_some() && code.len() == 1)
+            .map(|(code, _)| end(code) + gap)
+            .filter(|x| *x <= width * VALUE_COLUMN_MAX)
+            .fold(0.0, f32::max);
+        let mut out = Vec::new();
+        for (mut code, value) in lines {
+            if let Some(value) = value {
+                let value_w = self.fonts.width(Face::Mono, &value, CODE_SIZE);
+                let code_end = end(&code);
+                let x = col.max(code_end + gap);
+                match code.last_mut() {
+                    Some(last) if x + value_w <= width => last.push(Seg {
+                        lead: x - code_end,
+                        ..Seg::plain(value, Face::Mono, value_w, MUTED)
+                    }),
+                    _ => {
+                        let indent = col.max(gap);
+                        code.extend(
+                            self.fonts
+                                .hard_wrap(Face::Mono, &value, CODE_SIZE, width - indent)
+                                .into_iter()
+                                .map(|(chunk, w)| {
+                                    vec![Seg {
+                                        lead: indent,
+                                        ..Seg::plain(chunk, Face::Mono, w, MUTED)
+                                    }]
+                                }),
+                        )
+                    }
+                }
+            }
+            out.extend(code);
+        }
+        out
     }
 
     fn result_rows(&self, text: &str, width: f32, color: Rgb) -> Vec<(Rgb, Line)> {

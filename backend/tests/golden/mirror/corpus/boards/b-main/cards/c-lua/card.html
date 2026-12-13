@@ -59,8 +59,7 @@ return x + 1</code></pre>
 <div class="lua-header">Lua</div>
 <pre><code class="language-lua">local x = 1
 return x + 1</code></pre>
-<div class="lua-result">
-<samp class="lua-error">! only the error shows</samp></div>
+<div class="lua-result"><samp class="lua-error">! only the error shows</samp></div>
 </div>
 <div class="lua-block">
 <div class="lua-header">Lua</div>
@@ -71,6 +70,36 @@ return x + 1</code></pre>
 <div class="lua-header">Lua</div>
 <pre><code class="language-lua"></code></pre>
 <div class="lua-result"><samp>→ empty code</samp></div>
+</div>
+<div class="lua-block">
+<div class="lua-header">Lua</div>
+<pre><code class="language-lua">price = 19.99<span class="lua-value" style="--pad:12ch" data-value="19.99"></span>
+qty = 3<span class="lua-value" style="--pad:18ch" data-value="3"></span>
+
+price * qty<span class="lua-value" style="--pad:14ch" data-value="59.97"></span>
+	&quot;&lt;tab &amp; quote&gt;&quot;<span class="lua-value" style="--pad:2ch" data-value="&lt;tab &amp; &quot;quote&quot;&gt;"></span></code></pre>
+</div>
+<div class="lua-block">
+<div class="lua-header">Lua</div>
+<pre><code class="language-lua">1 + 2 * 3<span class="lua-value" style="--pad:2ch" data-value="7"></span></code></pre>
+</div>
+<div class="lua-block">
+<div class="lua-header">Lua</div>
+<pre><code class="language-lua">local s = &quot;xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&quot;<span class="lua-value" style="--pad:2ch" data-value="long line"></span>
+#s<span class="lua-value" style="--pad:2ch" data-value="70"></span></code></pre>
+</div>
+<div class="lua-block">
+<div class="lua-header">Lua</div>
+<pre><code class="language-lua">rate = 0.19<span class="lua-value" style="--pad:2ch" data-value="0.19"></span>
+print(100 * (1 + rate))
+error(&quot;no currency&quot;)</code></pre>
+<div class="lua-result"><samp>→ 119.0</samp>
+<samp class="lua-error">! Line 3: no currency</samp></div>
+</div>
+<div class="lua-block">
+<div class="lua-header">Lua</div>
+<pre><code class="language-lua">x = 1<span class="lua-value" style="--pad:2ch" data-value="1"></span></code></pre>
+<div class="lua-result"><samp class="lua-error">! Line 1: boom</samp></div>
 </div>
   </section>
 </article>

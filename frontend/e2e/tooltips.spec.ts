@@ -131,7 +131,7 @@ test("card detail controls show their shortcuts", async ({ page, request }) => {
     [".modal-save-btn", new RegExp(`${A("S")}\\)$`)],
     [".modal-export-btn", new RegExp(`${A("P")}\\)$`)],
     [".modal-history-btn", new RegExp(`${A("J")}\\)$`)],
-    [".lua-block-run", new RegExp(`^Run Lua \\(${A("Enter")}\\)$`)],
+    [".lua-block-run", new RegExp(`^Run Lua \\(${A("Enter")} · all blocks ${AS("Enter")}\\)$`)],
     [".lua-block-clear", /^Clear output$/],
     [".editor-indent-btn", /^Indent \(Tab\)$/],
     [".editor-outdent-btn", /^Outdent \((?:⇧|Shift\+)Tab\)$/],

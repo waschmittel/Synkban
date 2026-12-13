@@ -1,0 +1,81 @@
+<div class="ProseMirror prosemirror-editor ProseMirror-example-setup-style" contenteditable="true" translate="no">
+  <div class="lua-block">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status lua-block-status--ran">"Ran"</span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter · all blocks Ctrl+Shift+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code" data-placeholder="Type a calculation like 19.99 * 3, then Run (Ctrl+Enter)">
+      "price = "
+      <span class="lua-tok-number">"20"</span>
+      "\nprice * "
+      <span class="lua-tok-number">"3"</span>
+      <span class="lua-line-value ProseMirror-widget">"60"</span>
+      "\n\nprice / "
+      <span class="lua-tok-number">"0"</span>
+      <span class="lua-line-value ProseMirror-widget">"inf"</span>
+      <img alt class="ProseMirror-separator">
+      <br class="ProseMirror-trailingBreak">
+    </pre>
+    <div class="lua-block-result" hidden>
+      <pre class="lua-block-output" hidden></pre>
+      <pre class="lua-block-error" hidden></pre>
+      <p class="lua-block-hint" hidden></p>
+    </div>
+  </div>
+  <div class="lua-block lua-block--stale">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status lua-block-status--stale">"Outdated"</span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter · all blocks Ctrl+Shift+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code" data-placeholder="Type a calculation like 19.99 * 3, then Run (Ctrl+Enter)">
+      "price = "
+      <span class="lua-tok-number">"20"</span>
+      "\nprice * "
+      <span class="lua-tok-number">"3"</span>
+      <span class="lua-line-value ProseMirror-widget">"60"</span>
+      "\n\nprice / "
+      <span class="lua-tok-number">"0"</span>
+      " "
+    </pre>
+    <div class="lua-block-result lua-block-result--stale" hidden>
+      <pre class="lua-block-output" hidden></pre>
+      <pre class="lua-block-error" hidden></pre>
+      <p class="lua-block-hint" hidden></p>
+    </div>
+  </div>
+  <div class="lua-block">
+    <div class="lua-block-header">
+      <span class="lua-block-badge">"Lua"</span>
+      <span class="lua-block-status lua-block-status--error">"Error"</span>
+      <span class="lua-block-actions">
+        <button class="lua-block-clear" title="Clear output" type="button">"Clear"</button>
+        <button class="lua-block-run" title="Run Lua (Ctrl+Enter · all blocks Ctrl+Shift+Enter)" type="button">"Run"</button>
+      </span>
+    </div>
+    <pre class="lua-block-pre lua-block-code" data-placeholder="Type a calculation like 19.99 * 3, then Run (Ctrl+Enter)">
+      "price = "
+      <span class="lua-tok-number">"20"</span>
+      "\n"
+      <span class="lua-error-line">"total = pricee * "</span>
+      <span class="lua-error-line lua-tok-number">"2"</span>
+    </pre>
+    <div class="lua-block-result">
+      <pre class="lua-block-output" hidden></pre>
+      <pre class="lua-block-error">"Line 2: attempt to perform arithmetic on a nil value (global 'pricee')"</pre>
+      <p class="lua-block-hint">
+        <code>"pricee"</code>
+        " has no value here — not defined yet, or a typo? Did you mean "
+        <code>"price"</code>
+        "?"
+      </p>
+    </div>
+  </div>
+</div>

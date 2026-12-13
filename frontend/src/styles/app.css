@@ -3178,6 +3178,52 @@ html.theme-dark .modal-history-btn:hover {
   border-top: 1px dashed var(--color-border);
 }
 
+/* Empty block: a calculator hint that keeps the caret at the start. */
+.editor-wrapper .ProseMirror .lua-block--empty .lua-block-code::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: #6b778c;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Calculator mode: a top-level line's value after its code. */
+.lua-line-value {
+  margin-left: 2ch;
+  color: #166534;
+  font-weight: 600;
+  user-select: none;
+}
+
+.lua-line-value::before {
+  content: "\2192\00a0";
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+.lua-block--stale .lua-line-value {
+  opacity: 0.55;
+}
+
+.lua-error-line {
+  text-decoration: underline wavy #dc2626;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+
+.editor-wrapper .ProseMirror .lua-block .lua-block-hint {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--color-text);
+}
+
+.editor-wrapper .ProseMirror .lua-block .lua-block-hint::before {
+  content: "Hint: ";
+  font-weight: 600;
+}
+
 .lua-tok-keyword {
   color: #7c3aed;
   font-weight: 600;
@@ -3202,10 +3248,8 @@ html.theme-dark .modal-history-btn:hover {
 
 .lua-autocomplete {
   position: fixed;
-  min-width: 220px;
-  max-width: 340px;
-  max-height: 210px;
-  overflow-y: auto;
+  width: min(340px, calc(100vw - 16px));
+  overflow: hidden;
   padding: 4px;
   background: var(--color-surface);
   color: var(--color-text);
@@ -3277,6 +3321,62 @@ html.theme-dark .modal-history-btn:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The list scrolls; the docs pane under it keeps its height (and the
+   popup's max-height from positionFloating shrinks the list). */
+.lua-autocomplete:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+.lua-autocomplete-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.lua-ac-doc {
+  flex: none;
+  margin-top: 4px;
+  padding: 6px 8px 4px;
+  border-top: 1px solid var(--color-border);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.lua-ac-doc code {
+  font-family: "SF Mono", "Fira Code", "Menlo", monospace;
+  font-size: 11.5px;
+}
+
+.lua-ac-doc p code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--color-surface-3);
+}
+
+.lua-ac-doc-sig {
+  display: block;
+  margin-bottom: 3px;
+  font-weight: 600;
+}
+
+.lua-ac-doc-example {
+  margin-top: 4px;
+  color: var(--color-text-muted);
+}
+
+.lua-ac-doc-label {
+  margin-right: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.lua-ac-doc-example code {
+  color: var(--color-text);
 }
 
 .editor-wrapper .ProseMirror hr {
@@ -3513,6 +3613,63 @@ html.theme-dark .modal-history-btn:hover {
   border-radius: 4px;
   background: var(--color-surface-2);
   border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+
+.table-menu-item kbd:empty {
+  display: none;
+}
+
+/* The shortcut that works without the menu: quieter than the menu key. */
+.table-menu-item kbd.table-menu-chord {
+  background: none;
+  border-color: transparent;
+  color: var(--color-text-subtle);
+}
+
+/* Lua snippet picker (luaSnippetPicker.ts) */
+.lua-snippet-menu {
+  width: min(360px, calc(100vw - 16px));
+}
+
+.lua-snippet-filter {
+  margin: 2px 4px 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  font-size: 12.5px;
+}
+
+.lua-snippet-filter--empty {
+  color: var(--color-text-subtle);
+}
+
+.lua-snippet-group {
+  padding: 6px 8px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-subtle);
+}
+
+.lua-snippet-item .table-menu-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lua-snippet-desc {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lua-snippet-none {
+  padding: 6px 8px;
+  font-size: 12.5px;
   color: var(--color-text-muted);
 }
 
@@ -6255,6 +6412,18 @@ html.theme-dark .editor-wrapper .ProseMirror .lua-block-result {
 
 html.theme-dark .editor-wrapper .ProseMirror .lua-block .lua-block-output {
   color: #a6e3a1;
+}
+
+html.theme-dark .lua-line-value {
+  color: #a6e3a1;
+}
+
+html.theme-dark .editor-wrapper .ProseMirror .lua-block--empty .lua-block-code::before {
+  color: #9399b2;
+}
+
+html.theme-dark .lua-error-line {
+  text-decoration-color: #f38ba8;
 }
 
 html.theme-dark .editor-wrapper .ProseMirror .lua-block .lua-block-error {

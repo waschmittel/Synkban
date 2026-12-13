@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "index_hash": "34462a3619799c521d945c2e70b1a2c1",
+  "index_hash": "86d810e6adc1cfd824be4d70b81731cc",
   "cards": {
     "b-main/c-archived-legacy": {
       "board_id": "b-main",
@@ -168,7 +168,7 @@
       "board_id": "b-main",
       "card_id": "c-lua",
       "card_file": "boards/b-main/cards/c-lua/card.html",
-      "html_hash": "ea11baa33ed4cbf7c7cefb63a0e42c4e",
+      "html_hash": "cc74790938f9424621f94815914463e1",
       "attachments": {}
     },
     "b-main/c-malformed-json": {

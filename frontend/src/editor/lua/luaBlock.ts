@@ -1,6 +1,6 @@
 /// Native ProseMirror `lua_block` NodeView, fence input rules, and run/clear
 /// commands (ADR-0028). Evaluation runs in `luaRunner.ts`; results persist in
-/// node attributes `{ output, error, ran_hash }`.
+/// node attributes `{ output, error, ran_hash, values }`.
 
 import { inputRules, textblockTypeInputRule } from "prosemirror-inputrules";
 import { keymap } from "prosemirror-keymap";
@@ -8,63 +8,15 @@ import type { Node as PmNode } from "prosemirror-model";
 import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { button, el, keepEditorFocus } from "../editorDom";
-import { hashLuaCode, runLua } from "./luaRunner";
+import { hashLuaCode } from "./luaRunner";
+import { clearLuaBlockAt, registerLuaBlock, runLuaBlockAt, unregisterLuaBlock } from "./luaRun";
+import { luaKeymap } from "./luaCommands";
 import { luaCompletionPlugin } from "./luaCompletionPopup";
+import { luaErrorHint } from "./luaErrors";
+import { luaResultsPlugin } from "./luaResults";
 import { luaHighlightPlugin } from "./luaSyntax";
-import { accel, tip } from "../../shared/platform";
+import { accel, accelShift, tip } from "../../shared/platform";
 import { schema } from "../schema";
-
-interface BlockController {
-  getPos: () => number | undefined;
-  setRunning: (running: boolean) => void;
-}
-
-const controllers = new WeakMap<Element, BlockController>();
-
-function attrsEqual(a: PmNode["attrs"], b: Record<string, unknown>): boolean {
-  return a.output === b.output && a.error === b.error && a.ran_hash === b.ran_hash;
-}
-
-/// Runs the `lua_block` at `pos` asynchronously and writes `{ output, error,
-/// ran_hash }` back to the document if anything changed.
-export function runLuaBlockAt(view: EditorView, pos: number): boolean {
-  const node = view.state.doc.nodeAt(pos);
-  if (!node || node.type !== schema.nodes.lua_block) return false;
-  const dom = view.nodeDOM(pos);
-  const ctrl = dom instanceof Element ? controllers.get(dom) : undefined;
-  const code = node.textContent;
-  const hash = hashLuaCode(code);
-
-  ctrl?.setRunning(true);
-  void runLua(code).then((res) => {
-    ctrl?.setRunning(false);
-    if (!view.dom.isConnected) return;
-    const curPos = ctrl?.getPos() ?? pos;
-    const current = view.state.doc.nodeAt(curPos);
-    if (!current || current.type !== schema.nodes.lua_block) return;
-    const nextAttrs = { output: res.output, error: res.error, ran_hash: hash };
-    if (attrsEqual(current.attrs, nextAttrs)) return;
-    view.dispatch(view.state.tr.setNodeMarkup(curPos, undefined, nextAttrs));
-  });
-  return true;
-}
-
-function clearLuaBlockAt(view: EditorView, pos: number): boolean {
-  const node = view.state.doc.nodeAt(pos);
-  if (!node || node.type !== schema.nodes.lua_block) return false;
-  const nextAttrs = { output: null, error: null, ran_hash: null };
-  if (attrsEqual(node.attrs, nextAttrs)) return false;
-  view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, nextAttrs));
-  return true;
-}
-
-/// ProseMirror command for `Mod-Enter` inside a `lua_block`.
-export const runFocusedLuaBlock: Command = (state, dispatch, view) => {
-  const { $from } = state.selection;
-  if ($from.parent.type !== schema.nodes.lua_block) return false;
-  if (dispatch && view) runLuaBlockAt(view, $from.before());
-  return true;
-};
 
 /// The header status of a block: running, outdated (code changed since the
 /// run), or the run's outcome.
@@ -80,6 +32,23 @@ function runStatus(running: boolean, stale: boolean, output: string | null, erro
 function showText(pre: HTMLElement, text: string | null) {
   pre.hidden = text === null;
   pre.textContent = text ?? "";
+}
+
+/// Shows a hint with `code` spans for its backticked parts, or hides it.
+function showHint(target: HTMLElement, hint: string | null) {
+  target.hidden = hint === null;
+  target.replaceChildren(
+    ...(hint ?? "")
+      .split("`")
+      .flatMap<Node>((part, i) => (i % 2 ? [el("code", "", part)] : part ? [document.createTextNode(part)] : [])),
+  );
+}
+
+/// What the result area shows for `output`: nothing when only line values
+/// came back, "(no output)" when nothing at all did.
+function shownOutput(output: string | null, error: string | null, hasValues: boolean): string | null {
+  if (output !== "" || error !== null) return output;
+  return hasValues ? null : "(no output)";
 }
 
 /// Creates the native ProseMirror NodeView for a `lua_block` node.
@@ -104,17 +73,19 @@ export function createLuaBlockView(
   const clearBtn = button("lua-block-clear", "Clear");
   clearBtn.title = "Clear output";
   const runBtn = button("lua-block-run", "Run");
-  runBtn.title = tip("Run Lua", accel("Enter"));
+  runBtn.title = tip("Run Lua", `${accel("Enter")} · all blocks ${accelShift("Enter")}`);
   actions.append(clearBtn, runBtn);
   header.append(badge, status, actions);
 
   const pre = el("pre", "lua-block-pre lua-block-code");
+  pre.dataset.placeholder = `Type a calculation like 19.99 * 3, then Run (${accel("Enter")})`;
 
   const result = el("div", "lua-block-result");
   result.contentEditable = "false";
   const outPre = el("pre", "lua-block-output");
   const errPre = el("pre", "lua-block-error");
-  result.append(outPre, errPre);
+  const hint = el("p", "lua-block-hint");
+  result.append(outPre, errPre, hint);
 
   dom.append(header, pre, result);
 
@@ -122,8 +93,10 @@ export function createLuaBlockView(
     const output = node.attrs.output as string | null;
     const error = node.attrs.error as string | null;
     const ranHash = node.attrs.ran_hash as string | null;
+    const hasValues = ((node.attrs.values as unknown[] | null) ?? []).length > 0;
     const hasResult = output !== null || error !== null;
     const stale = hasResult && ranHash !== hashLuaCode(node.textContent);
+    const outText = shownOutput(output, error, hasValues);
 
     const { text, modifier } = runStatus(running, stale, output, error);
     status.className = "lua-block-status";
@@ -134,10 +107,13 @@ export function createLuaBlockView(
     clearBtn.hidden = !hasResult && !running;
     clearBtn.disabled = running;
 
-    result.hidden = !hasResult;
+    dom.classList.toggle("lua-block--empty", node.content.size === 0);
+    dom.classList.toggle("lua-block--stale", stale);
+    result.hidden = outText === null && error === null;
     result.classList.toggle("lua-block-result--stale", stale);
-    showText(outPre, output === "" && error === null ? "(no output)" : output);
+    showText(outPre, outText);
     showText(errPre, error);
+    showHint(hint, error === null ? null : luaErrorHint(error, node.textContent));
   };
 
   // A press on the header (not its buttons) puts the caret into the block.
@@ -163,7 +139,7 @@ export function createLuaBlockView(
   onClickAt(runBtn, runLuaBlockAt);
   onClickAt(clearBtn, clearLuaBlockAt);
 
-  controllers.set(dom, {
+  registerLuaBlock(dom, {
     getPos,
     setRunning(r) {
       if (running === r) return;
@@ -191,7 +167,7 @@ export function createLuaBlockView(
       return header.contains(mutation.target) || result.contains(mutation.target);
     },
     destroy() {
-      controllers.delete(dom);
+      unregisterLuaBlock(dom);
     },
   };
 }
@@ -318,17 +294,20 @@ function luaFencePlugin(): Plugin<FenceState> {
 
 /// Returns all ProseMirror plugins required for `lua_block`:
 /// 1. Highlighting decorations (`luaHighlightPlugin`)
-/// 2. Caret-anchored autocompletion (`luaCompletionPlugin`)
-/// 3. Fence auto-upgrade (`luaFencePlugin`)
-/// 4. Keymap (`Mod-Enter` run + ```lua Space/Enter fallback conversion)
-/// 5. Input rule (`^```lua ` on paragraphs)
+/// 2. Line values and the error line (`luaResultsPlugin`)
+/// 3. Caret-anchored autocompletion (`luaCompletionPlugin`)
+/// 4. Fence auto-upgrade (`luaFencePlugin`)
+/// 5. Keymaps: Lua block keys (`luaKeymap`: run, run all, completion, …) and
+///    the ```lua Space/Enter fallback conversion
+/// 6. Input rule (`^```lua ` on paragraphs)
 export function luaPlugins(): Plugin[] {
   return [
     luaHighlightPlugin(),
+    luaResultsPlugin(),
     luaCompletionPlugin(),
     luaFencePlugin(),
+    luaKeymap(),
     keymap({
-      "Mod-Enter": runFocusedLuaBlock,
       Space: upgradeCodeFenceToLua,
       Enter: upgradeCodeFenceToLua,
     }),

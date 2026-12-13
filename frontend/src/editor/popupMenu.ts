@@ -27,6 +27,9 @@ export interface MenuItemSpec {
   label: string;
   /// The item's key, shown in its `<kbd>` and tooltip.
   hint: string;
+  /// The shortcut that does the same without the menu (e.g. "⌘Enter"),
+  /// shown before the key.
+  chord?: string;
   icon: HTMLElement;
   /// Check state (`menuitemcheckbox`); omitted for a plain `menuitem`.
   checked?: boolean;
@@ -47,12 +50,15 @@ export function menuItem(spec: MenuItemSpec): HTMLButtonElement {
     btn.setAttribute("aria-checked", String(spec.checked));
     btn.classList.toggle("table-menu-item--active", spec.checked);
   }
-  btn.title = tip(spec.label, spec.hint);
+  btn.title = tip(spec.label, spec.chord ? `${spec.hint} · ${spec.chord}` : spec.hint);
   btn.disabled = !!spec.disabled;
   // Also on touch, where losing focus would dismiss the on-screen keyboard.
   keepEditorFocus(btn);
   btn.addEventListener("click", spec.onClick);
-  btn.append(spec.icon, el("span", "table-menu-label", spec.label), el("kbd", undefined, spec.hint));
+  // The shortcut before the key, so menu keys stay in one column.
+  btn.append(spec.icon, el("span", "table-menu-label", spec.label));
+  if (spec.chord) btn.append(el("kbd", "table-menu-chord", spec.chord));
+  btn.append(el("kbd", undefined, spec.hint));
   return btn;
 }
 

@@ -33,6 +33,30 @@ export type AlertKind = (typeof schemaSpec.allowedAlertKinds)[number];
 const isString = (v: unknown): v is string => typeof v === "string";
 const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const inSet = (set: ReadonlySet<string>) => (v: unknown) => isString(v) && set.has(v);
+/// One calculator-mode result: `{ line, value }`, `line` 1-based (ADR-0028).
+export interface LuaLineValue {
+  line: number;
+  value: string;
+}
+
+function isLuaValue(v: unknown): v is LuaLineValue {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const keys = Object.keys(v);
+  const { line, value } = v as Record<string, unknown>;
+  return keys.length === 2 && Number.isInteger(line) && (line as number) >= 1 && isString(value);
+}
+
+/// Parses `data-values` (pasted HTML) leniently: invalid → null.
+function parseLuaValues(raw: string | null): LuaLineValue[] | null {
+  if (raw === null) return null;
+  try {
+    const v: unknown = JSON.parse(raw);
+    return Array.isArray(v) && v.every(isLuaValue) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 const orNull = (ok: (v: unknown) => boolean) => (v: unknown) => v === null || ok(v);
 
 /// The attribute types of `schema.json`: a check and what it expects.
@@ -47,6 +71,7 @@ const ATTR_TYPES = new Map<string, [ok: (v: unknown) => boolean, expected: strin
   link_href: [(v) => isString(v) && isValidLinkHref(v), "valid link href"],
   highlight_color: [inSet(ALLOWED_HIGHLIGHT_COLORS), "valid highlight color"],
   alert_kind: [inSet(ALLOWED_ALERT_KINDS), "valid alert kind"],
+  lua_values: [orNull((v) => Array.isArray(v) && v.every(isLuaValue)), "Lua line values or null"],
 }));
 
 function attrValidator(type: string): (value: unknown) => void {
@@ -126,6 +151,7 @@ const luaBlockSpec: NodeSpec = {
         output: (dom as HTMLElement).getAttribute("data-output"),
         error: (dom as HTMLElement).getAttribute("data-error"),
         ran_hash: (dom as HTMLElement).getAttribute("data-ran-hash"),
+        values: parseLuaValues((dom as HTMLElement).getAttribute("data-values")),
       }),
     },
   ],
@@ -134,6 +160,7 @@ const luaBlockSpec: NodeSpec = {
     if (node.attrs.output !== null) attrs["data-output"] = node.attrs.output;
     if (node.attrs.error !== null) attrs["data-error"] = node.attrs.error;
     if (node.attrs.ran_hash !== null) attrs["data-ran-hash"] = node.attrs.ran_hash;
+    if (node.attrs.values !== null) attrs["data-values"] = JSON.stringify(node.attrs.values);
     return ["pre", attrs, ["code", 0]];
   },
 };

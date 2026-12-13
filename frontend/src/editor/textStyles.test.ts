@@ -40,6 +40,14 @@ describe("setTextStyle", () => {
     expect(isTextStyleActive(next, schema.nodes.code_block, null)).toBe(true);
   });
 
+  it("counts a Lua block that has run (results in its attrs) as a Lua block", () => {
+    const ran = { output: "", error: null, ran_hash: "deadbeef", values: [{ line: 1, value: "2" }] };
+    const doc = schema.node("doc", null, [schema.node("lua_block", ran, [schema.text("1 + 1")])]);
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, 2) });
+    expect(isTextStyleActive(state, schema.nodes.lua_block, null)).toBe(true);
+    expect(isTextStyleActive(state, schema.nodes.heading, { level: 2 })).toBe(false);
+  });
+
   it("does not count a block the selection only enters at its start", () => {
     const doc = schema.node("doc", null, [schema.node("heading", { level: 2 }, [schema.text("h")]), p("x")]);
     // From inside the heading to the very start of the paragraph.

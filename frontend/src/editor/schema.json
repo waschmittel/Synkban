@@ -44,7 +44,8 @@
       "attrs": {
         "output": { "default": null, "type": "string|null" },
         "error": { "default": null, "type": "string|null" },
-        "ran_hash": { "default": null, "type": "string|null" }
+        "ran_hash": { "default": null, "type": "string|null" },
+        "values": { "default": null, "type": "lua_values" }
       }
     },
     "text": {

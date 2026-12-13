@@ -34,3 +34,35 @@ font.
 - **Desktop shell** — Electron (MIT) and the Chromium and Node.js components
   it bundles. electron-builder ships their license files with the packaged
   app (`LICENSE.electron.txt`, `LICENSES.chromium.html`).
+
+## Lua documentation (autocomplete)
+
+The Lua block autocomplete shows descriptions taken from
+[lua-language-server](https://github.com/LuaLS/lua-language-server)
+(`locale/en-us/meta.lua`), MIT License, Copyright (c) 2018 最萌小汐. They are
+generated into `frontend/src/editor/lua/generated/luaStdlibDocs.ts` by
+`frontend/scripts/gen-lua-docs.mjs`, whose header names the pinned commit.
+
+```text
+MIT License
+
+Copyright (c) 2018 最萌小汐
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

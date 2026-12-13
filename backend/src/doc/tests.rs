@@ -366,6 +366,104 @@ fn lua_results_are_stale_when_the_code_changed() {
     assert_eq!(failed.shown_error().as_deref(), Some("! a\n! b"));
 }
 
+fn lua_of(attrs: Value, code: &str) -> LuaBlock {
+    let d = doc(json!([{"type": "lua_block", "attrs": attrs, "content": [t(code)]}]));
+    match d.blocks.into_iter().next() {
+        Some(Block::Lua(l)) => l,
+        _ => panic!("lua"),
+    }
+}
+
+#[test]
+fn lua_values_are_parsed_leniently() {
+    let code = "a = 1\nb = 2\n\nb * 3";
+    let lua = |values: Value| lua_of(json!({"values": values}), code).values;
+    let v = |line, value: &str| LuaValue {
+        line,
+        value: value.into(),
+    };
+    assert_eq!(
+        lua(json!([{"line": 1, "value": "1"}, {"line": 4, "value": "6"}])),
+        [v(1, "1"), v(4, "6")]
+    );
+    for none in [
+        json!(null),
+        json!("[]"),
+        json!({"line": 1, "value": "1"}),
+        json!([]),
+    ] {
+        assert_eq!(lua(none.clone()), [], "{none}");
+    }
+    assert_eq!(
+        lua(json!([
+            {"line": 4, "value": "last"},
+            {"line": 2, "value": "first\nwins\r\n"},
+            {"line": 2, "value": "dropped duplicate"},
+            {"line": 5, "value": "beyond the code"},
+            {"line": 0, "value": "zero"},
+            {"line": 1.5, "value": "fraction"},
+            {"line": "1", "value": "string line"},
+            {"line": 1, "value": 7},
+            {"value": "no line"},
+            null,
+            [1, "x"],
+            {"line": 3.0, "value": "", "extra": "kept"},
+        ])),
+        [v(2, "first wins  "), v(3, ""), v(4, "last")]
+    );
+    // An empty block has one (empty) line.
+    let empty = doc(json!([{"type": "lua_block", "attrs": {"values": [
+        {"line": 1, "value": "nil"}, {"line": 2, "value": "x"}
+    ]}}]));
+    let Some(Block::Lua(empty)) = empty.blocks.first() else {
+        panic!("lua");
+    };
+    assert_eq!(empty.values, [v(1, "nil")]);
+}
+
+#[test]
+fn lua_lines_pair_code_with_values() {
+    let lua = lua_of(
+        json!({"values": [{"line": 3, "value": "6"}, {"line": 1, "value": "1"}]}),
+        "a = 1\n\na * 6\n",
+    );
+    let lines: Vec<_> = lua.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            ("a = 1", Some("1")),
+            ("", None),
+            ("a * 6", Some("6")),
+            ("", None)
+        ]
+    );
+}
+
+#[test]
+fn lua_values_alone_are_a_result_and_silence_the_empty_output() {
+    let h = fnv1a_32_hex("1 + 2");
+    let calc = lua_of(
+        json!({"output": "", "values": [{"line": 1, "value": "3"}], "ran_hash": h}),
+        "1 + 2",
+    );
+    assert!(calc.has_result() && !calc.stale);
+    assert_eq!(calc.shown_output(), None, "nothing printed, values shown");
+    let printed = lua_of(
+        json!({"output": "hi", "values": [{"line": 1, "value": "3"}], "ran_hash": h}),
+        "1 + 2",
+    );
+    assert_eq!(printed.shown_output().as_deref(), Some("→ hi"));
+    // Values without output count as a result, so they can be outdated.
+    let edited = lua_of(
+        json!({"values": [{"line": 1, "value": "3"}], "ran_hash": h}),
+        "1 + 3",
+    );
+    assert!(edited.has_result() && edited.stale);
+    // Invalid values are no result.
+    let bogus = lua_of(json!({"values": [{"line": 0, "value": "3"}]}), "1 + 3");
+    assert!(!bogus.has_result() && !bogus.stale);
+}
+
 #[test]
 fn fnv1a_hashes_utf16_code_units_like_the_editor() {
     assert_eq!(fnv1a_32_hex(""), "811c9dc5");

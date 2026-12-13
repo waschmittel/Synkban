@@ -18,6 +18,7 @@ import {
   insertParagraphBelow,
   isValidGapCursor,
   liftEmptyQuoteOrAlert,
+  newlineKeepIndent,
   outdentSelection,
 } from "./blockEscape";
 
@@ -174,6 +175,49 @@ describe("code block Enter / Backspace ergonomics", () => {
     expect(res.state.doc.child(1).type.name).toBe("paragraph");
     expect(res.state.selection.$from.parent.type.name).toBe("paragraph");
     expect(res.state.selection.$from.before(1)).toBe(res.state.doc.child(0).nodeSize);
+  });
+
+  it("exits on a blank trailing line when the blank lines carry indentation", () => {
+    const ready = caretAtText(stateWith(lua("  x = 1\n\n  ")), "  x = 1\n\n  ");
+    const res = run(ready, exitCodeOnTripleEnter);
+    expect(res.ok).toBe(true);
+    expect(res.state.doc.child(0).textContent).toBe("  x = 1");
+    expect(res.state.doc.child(1).type.name).toBe("paragraph");
+    // One indented blank line isn't enough.
+    expect(exitCodeOnTripleEnter(caretAtText(stateWith(lua("  x\n  ")), "  x\n  "))).toBe(false);
+  });
+
+  describe("newlineKeepIndent (Enter in code and Lua blocks)", () => {
+    /// Presses Enter at `offset` into the single block's text (or over `to`).
+    const enter = (block: PmNode, offset: number, to = offset) => {
+      const s = stateWith(block);
+      const sel = s.apply(s.tr.setSelection(TextSelection.create(s.doc, 1 + offset, 1 + to)));
+      const res = run(sel, newlineKeepIndent);
+      expect(res.ok).toBe(true);
+      return { text: res.state.doc.textContent, caret: res.state.selection.head - 1 };
+    };
+
+    it("starts the new line with the current line's indentation, in code and Lua blocks", () => {
+      expect(enter(lua("for i = 1, 3 do\n  print(i)"), 26)).toEqual({ text: "for i = 1, 3 do\n  print(i)\n  ", caret: 29 });
+      expect(enter(code("\tif (x) {"), 9)).toEqual({ text: "\tif (x) {\n\t", caret: 11 });
+      expect(enter(lua("x = 1"), 5)).toEqual({ text: "x = 1\n", caret: 6 });
+    });
+
+    it("splits mid-line keeping the indentation, and replaces a selection", () => {
+      expect(enter(lua("  a = 1 b = 2"), 8)).toEqual({ text: "  a = 1 \n  b = 2", caret: 11 });
+      expect(enter(lua("  ab"), 3, 4)).toEqual({ text: "  a\n  ", caret: 6 });
+    });
+
+    it("in a line's indentation or on a blank line, moves the line down (no trailing whitespace)", () => {
+      expect(enter(lua("x\n    "), 6)).toEqual({ text: "x\n\n    ", caret: 7 });
+      expect(enter(lua("    x"), 2)).toEqual({ text: "\n    x", caret: 3 });
+      expect(enter(lua("    x"), 0)).toEqual({ text: "\n    x", caret: 1 });
+    });
+
+    it("leaves other blocks to the default Enter", () => {
+      const s = stateWith(p("  text"));
+      expect(newlineKeepIndent(s.apply(s.tr.setSelection(TextSelection.create(s.doc, 7))))).toBe(false);
+    });
   });
 
   it("converts an empty code block to a paragraph on Backspace, and ignores non-empty ones", () => {

@@ -13,7 +13,8 @@
 /// not possible right now (shown disabled) is ignored and the menu stays open.
 /// Related actions are grouped, separated by a divider. The menu adapts to the
 /// context: link · inline code · text style (not in table cells, where the
-/// block type is fixed) · then either "insert table" or the table actions.
+/// block type is fixed) · then either "insert table" or the table actions;
+/// in a Lua block only Lua actions, text styles and block actions.
 /// Keys:
 ///
 ///   always            l link (add/edit) · u remove link · i inline code · h highlight · g highlight color · m image · f footnote
@@ -22,6 +23,10 @@
 ///   outside a table   1/2/3 heading · 0 plain · b code block · e lua block · t table · x matrix · a alert
 ///   inside a list     c … convert between bullet and ordered list
 ///   in a block/table  Shift+P / P … insert paragraph above / below
+///   in a Lua block    r run (⇧R all) · x clear result · s snippet… · Space completions
+///                     d docs for the name at the caret · c comment / uncomment lines
+///                     g go to error line · y copy result · v insert result below
+///                     b code block · l delete Lua block · Shift+P / P
 ///   inside a table    w s / a d … move the row up, down / column left, right
 ///                     x … transpose (matrix only)
 ///                     Shift+arrow … insert a row / column in that direction
@@ -35,9 +40,26 @@ import { toggleMark } from "prosemirror-commands";
 import { linkTarget, openLinkEditor, removeLink } from "./links";
 import { markActive } from "./pmHelpers";
 import { TEXT_STYLES, schema } from "./schema";
-import { accel, hasAccel, isMac } from "../shared/platform";
+import { accel, accelShift, hasAccel, isMac } from "../shared/platform";
 import { ICONS, MATRIX_ICON, TABLE_ICON, svg } from "./tableIcons";
 import { menuNav } from "./menuNav";
+import {
+  clearLuaBlock,
+  copyLuaResult,
+  deleteLuaBlock,
+  goToLuaError,
+  hasLuaError,
+  insertLuaResultBelow,
+  luaBlockAt,
+  luaCommentLabel,
+  luaDocTarget,
+  runAllLuaBlocks,
+  runFocusedLuaBlock,
+  showLuaCompletions,
+  showLuaDocsAtCaret,
+  toggleLuaComment,
+} from "./lua/luaCommands";
+import { openLuaSnippetPicker } from "./lua/luaSnippetPicker";
 import {
   isMenuCommandKey,
   menuElement,
@@ -96,6 +118,8 @@ interface Item {
   group: number;
   /// Text shown in the key hint, e.g. "⇧↑".
   hint: string;
+  /// The shortcut doing the same without the menu, shown before the hint.
+  chord?: string;
   /// Matches a keydown while the menu is open.
   match: (e: KeyboardEvent) => boolean;
   command: Command;
@@ -107,6 +131,7 @@ const letter = (ch: string, shift = false) => (e: KeyboardEvent) =>
   e.shiftKey === shift && e.key.toLowerCase() === ch;
 
 const digit = (d: string) => (e: KeyboardEvent) => !e.shiftKey && e.key === d;
+const space = (e: KeyboardEvent) => !e.shiftKey && e.key === " ";
 
 const linkType = schema.marks.link;
 const codeMark = schema.marks.code;
@@ -294,6 +319,81 @@ const INSERT_ITEMS: Item[] = [
   },
 ];
 
+/// `cmd`, run once this menu has closed (so its popup isn't closed with it).
+const afterClose =
+  (cmd: Command): Command =>
+  (s, d, v) => {
+    if (!cmd(s)) return false;
+    if (d && v) setTimeout(() => cmd(v.state, v.dispatch, v), 0);
+    return true;
+  };
+
+const luaDocLabel = (s: EditorState) => {
+  const item = luaDocTarget(s)?.item;
+  return item ? `Docs for “${item.docKey ?? item.label}”` : "Docs for the name at the caret";
+};
+
+const LUA_ITEMS: Item[] = [
+  { label: "Run", icon: ICONS.run, group: 0, hint: "R", chord: accel("Enter"), match: letter("r"), command: runFocusedLuaBlock },
+  {
+    label: "Run all Lua blocks",
+    icon: ICONS.runAll,
+    group: 0,
+    hint: `${SHIFT}R`,
+    chord: accelShift("Enter"),
+    match: letter("r", true),
+    command: runAllLuaBlocks,
+  },
+  { label: "Clear result", icon: ICONS.clearResult, group: 0, hint: "X", match: letter("x"), command: clearLuaBlock },
+  {
+    label: "Insert snippet…",
+    icon: ICONS.snippet,
+    group: 1,
+    hint: "S",
+    match: letter("s"),
+    command: openLater((s) => !!luaBlockAt(s), openLuaSnippetPicker),
+  },
+  {
+    label: "Show completions",
+    icon: ICONS.completions,
+    group: 1,
+    hint: "Space",
+    chord: accelShift("Space"),
+    match: space,
+    command: afterClose(showLuaCompletions),
+  },
+  {
+    label: luaDocLabel,
+    icon: ICONS.docs,
+    group: 1,
+    hint: "D",
+    match: letter("d"),
+    command: afterClose(showLuaDocsAtCaret),
+  },
+  { label: luaCommentLabel, icon: ICONS.comment, group: 1, hint: "C", match: letter("c"), command: toggleLuaComment },
+  { label: "Copy result", icon: ICONS.copy, group: 3, hint: "Y", match: letter("y"), command: copyLuaResult },
+  { label: "Insert result below", icon: ICONS.paraBelow, group: 3, hint: "V", match: letter("v"), command: insertLuaResultBelow },
+];
+
+const GO_TO_ERROR_ITEM: Item = {
+  label: "Go to error line",
+  icon: ICONS.goToError,
+  group: 3,
+  hint: "G",
+  match: letter("g"),
+  command: goToLuaError,
+};
+
+const DELETE_LUA_ITEM: Item = {
+  label: "Delete Lua block",
+  icon: ICONS.deleteTable,
+  group: 7,
+  danger: true,
+  hint: "L",
+  match: letter("l"),
+  command: deleteLuaBlock,
+};
+
 const BASE_ITEMS: Item[] = [
   ...LINK_ITEMS,
   CODE_ITEM,
@@ -307,6 +407,22 @@ const BASE_ITEMS: Item[] = [
 /// The items for the selection's context: table actions inside a table, else
 /// text styles, inserts and the block actions that apply here.
 function itemsFor(state: EditorState): Item[] {
+  if (luaBlockAt(state)) {
+    const [run, results] = [LUA_ITEMS.filter((i) => i.group < 3), LUA_ITEMS.filter((i) => i.group === 3)];
+    // A Lua block can only usefully become a code block.
+    const styles = STYLE_ITEMS.filter((_, i) => TEXT_STYLES[i].node === schema.nodes.code_block).map((i) => ({
+      ...i,
+      group: 4,
+    }));
+    return [
+      ...run,
+      ...(hasLuaError(state) ? [GO_TO_ERROR_ITEM] : []),
+      ...results,
+      ...styles,
+      ...PARAGRAPH_ITEMS,
+      DELETE_LUA_ITEM,
+    ];
+  }
   const ctx = cellContext(state);
   if (!ctx) {
     return [
@@ -330,6 +446,7 @@ function renderItem(view: EditorView, item: Item, run: (item: Item) => void): HT
   return menuItem({
     label: resolve(item.label, state),
     hint: item.hint,
+    chord: item.chord,
     icon: menuIcon(svg(resolve(item.icon, state))), // static markup from tableIcons.ts
     checked: item.active?.(state),
     danger: item.danger,

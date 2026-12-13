@@ -269,23 +269,40 @@ pub struct LuaBlock {
     pub code: String,
     pub output: Option<String>,
     pub error: Option<String>,
+    /// Calculator-mode values: sorted by line, one per line, each within the
+    /// code, single-line.
+    pub values: Vec<LuaValue>,
     /// The result came from different code (the hash stamped when it ran
     /// doesn't match).
     pub stale: bool,
 }
 
+/// The value of code line `line` (1-based) after the last run.
+#[derive(Clone, PartialEq, Debug)]
+pub struct LuaValue {
+    pub line: usize,
+    pub value: String,
+}
+
 impl LuaBlock {
     pub fn has_result(&self) -> bool {
-        self.output.is_some() || self.error.is_some()
+        self.output.is_some() || self.error.is_some() || !self.values.is_empty()
+    }
+
+    /// The code's lines, each with its value.
+    pub fn lines(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        let mut values = self.values.iter().peekable();
+        self.code.split('\n').enumerate().map(move |(i, line)| {
+            let value = values.next_if(|v| v.line == i + 1);
+            (line, value.map(|v| v.value.as_str()))
+        })
     }
 
     /// The output as shown, `→ `-prefixed; an empty output only says so when
-    /// there is no error to show.
+    /// nothing else (error, values) shows a result.
     pub fn shown_output(&self) -> Option<String> {
-        let out = self
-            .output
-            .as_deref()
-            .filter(|s| !s.is_empty() || self.error.is_none())?;
+        let silent = self.error.is_none() && self.values.is_empty();
+        let out = self.output.as_deref().filter(|s| !s.is_empty() || silent)?;
         Some(if out.is_empty() {
             "\u{2192} (no output)".to_string()
         } else {

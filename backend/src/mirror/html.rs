@@ -400,24 +400,24 @@ fn heading_tag(level: u64) -> &'static str {
     }
 }
 
-/// Code plus its last saved result; a result from different code is marked
-/// outdated (ADR-0028).
+/// Code with its calculator values plus its last saved result; a result from
+/// different code is marked outdated (ADR-0028).
 fn render_lua_block(lua: &LuaBlock, out: &mut String) {
     let header = if lua.stale { "Lua (outdated)" } else { "Lua" };
     out.push_str("<div class=\"lua-block\">\n");
     let _ = writeln!(out, "<div class=\"lua-header\">{header}</div>");
-    let _ = writeln!(
-        out,
-        "<pre><code class=\"language-lua\">{}</code></pre>",
-        escape_html(&lua.code)
-    );
-    if lua.has_result() {
+    out.push_str("<pre><code class=\"language-lua\">");
+    render_lua_code(lua, out);
+    out.push_str("</code></pre>\n");
+    let output = lua.shown_output();
+    let error = lua.shown_error();
+    if output.is_some() || error.is_some() {
         out.push_str("<div class=\"lua-result\">");
-        if let Some(output) = lua.shown_output() {
-            let _ = write!(out, "<samp>{}</samp>", escape_html(&output));
+        if let Some(output) = &output {
+            let _ = write!(out, "<samp>{}</samp>", escape_html(output));
         }
-        if let Some(error) = lua.shown_error() {
-            if lua.output.is_some() {
+        if let Some(error) = error {
+            if output.is_some() {
                 out.push('\n');
             }
             let _ = write!(
@@ -429,6 +429,44 @@ fn render_lua_block(lua: &LuaBlock, out: &mut String) {
         out.push_str("</div>\n");
     }
     out.push_str("</div>\n");
+}
+
+/// Lines ending past this column don't move the column of values.
+const LUA_VALUE_COLUMN_MAX: usize = 60;
+
+/// The code, each line's value after it in an empty span drawn by CSS
+/// (`::after`), so copying the code copies only code. Values share a column
+/// (`--pad`, in `ch`) after the longest valued line ending within
+/// `LUA_VALUE_COLUMN_MAX`.
+fn render_lua_code(lua: &LuaBlock, out: &mut String) {
+    let col = lua
+        .lines()
+        .filter(|(_, v)| v.is_some())
+        .map(|(line, _)| text_columns(line))
+        .filter(|&c| c <= LUA_VALUE_COLUMN_MAX)
+        .max()
+        .unwrap_or(0);
+    for (i, (line, value)) in lua.lines().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&escape_html(line));
+        if let Some(value) = value {
+            let pad = col.saturating_sub(text_columns(line)) + 2;
+            let _ = write!(
+                out,
+                "<span class=\"lua-value\" style=\"--pad:{pad}ch\" data-value=\"{}\"></span>",
+                escape_html(value)
+            );
+        }
+    }
+}
+
+/// Monospace columns of a code line: one per character, tabs to the next
+/// multiple of 8 (CSS `tab-size`).
+fn text_columns(line: &str) -> usize {
+    line.chars()
+        .fold(0, |c, ch| if ch == '\t' { (c / 8 + 1) * 8 } else { c + 1 })
 }
 
 fn render_list_items(items: &[Vec<Block>], out: &mut String, ctx: &mut CardRenderCtx<'_>) {
@@ -1108,6 +1146,80 @@ mod tests {
         assert!(silent.contains("<div class=\"lua-header\">Lua</div>"));
         assert!(silent.contains("<samp>→ (no output)</samp>"));
         assert!(!lua(serde_json::json!({})).contains("lua-result"));
+        let only_error = lua(serde_json::json!({ "output": "", "error": "e" }));
+        assert!(
+            only_error.contains("<div class=\"lua-result\"><samp class=\"lua-error\">"),
+            "no blank line before the error: {only_error}"
+        );
+        // Values alone: nothing printed, so no result box.
+        let calc = lua(serde_json::json!({
+            "output": "", "ran_hash": fnv1a_32_hex("x"), "values": [{ "line": 1, "value": "1" }] }));
+        assert!(
+            !calc.contains("lua-result") && !calc.contains("outdated"),
+            "{calc}"
+        );
+    }
+
+    fn lua_code_html(code: &str, values: serde_json::Value) -> String {
+        let doc = Doc::from_value(&serde_json::json!({ "type": "doc", "content": [{
+            "type": "lua_block", "attrs": { "output": "", "values": values },
+            "content": [{ "type": "text", "text": code }] }] }));
+        let [Block::Lua(lua)] = doc.blocks.as_slice() else {
+            panic!("one lua block");
+        };
+        let mut out = String::new();
+        render_lua_code(lua, &mut out);
+        out
+    }
+
+    #[test]
+    fn lua_values_follow_their_lines_in_one_column_outside_the_code_text() {
+        let html = lua_code_html(
+            "a = 1\nlonger = a * 2\n\n\tt\nprint(a)",
+            serde_json::json!([
+                { "line": 1, "value": "1" },
+                { "line": 2, "value": "<2 & \"two\">" },
+                { "line": 4, "value": "tab" },
+                { "line": 6, "value": "beyond" },
+            ]),
+        );
+        let span = |pad: usize, v: &str| {
+            format!("<span class=\"lua-value\" style=\"--pad:{pad}ch\" data-value=\"{v}\"></span>")
+        };
+        // Column after "longer = a * 2" (14) + 2; a tab is 8 columns.
+        assert_eq!(
+            html,
+            format!(
+                "a = 1{}\nlonger = a * 2{}\n\n\tt{}\nprint(a)",
+                span(11, "1"),
+                span(2, "&lt;2 &amp; &quot;two&quot;&gt;"),
+                span(7, "tab"),
+            )
+        );
+        // Without the spans, the text is exactly the code.
+        let text = html
+            .split("<span")
+            .map(|part| part.split_once("</span>").map_or(part, |(_, rest)| rest))
+            .collect::<String>();
+        assert_eq!(text, "a = 1\nlonger = a * 2\n\n\tt\nprint(a)");
+
+        // A line past the column limit doesn't move the column.
+        let long = format!("s = \"{}\"", "x".repeat(LUA_VALUE_COLUMN_MAX));
+        let html = lua_code_html(
+            &format!("{long}\n#s"),
+            serde_json::json!([{ "line": 1, "value": "s" }, { "line": 2, "value": "60" }]),
+        );
+        assert_eq!(
+            html,
+            format!(
+                "{}{}\n#s{}",
+                escape_html(&long),
+                span(2, "s"),
+                span(2, "60")
+            )
+        );
+        // No values: just the escaped code.
+        assert_eq!(lua_code_html("a < b", serde_json::json!(null)), "a &lt; b");
     }
 
     #[test]

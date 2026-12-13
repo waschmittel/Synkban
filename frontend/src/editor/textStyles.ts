@@ -20,19 +20,21 @@ function selectionEnd(state: EditorState): number {
 
 /// Whether the selected node, or every textblock in the selection, has this style.
 export function isTextStyleActive(state: EditorState, nodeType: NodeType, attrs: Attrs | null): boolean {
+  // Without style attrs only the type counts (a run Lua block keeps its results in attrs).
+  const is = (node: PmNode) => (attrs ? node.hasMarkup(nodeType, attrs) : node.type === nodeType);
   const sel = state.selection as Selection & { node?: PmNode };
-  if (sel.node) return sel.node.hasMarkup(nodeType, attrs);
+  if (sel.node) return is(sel.node);
   if (sel instanceof GapCursor) return false;
   const { from, $from, $to } = sel;
   if ($from.sameParent($to) && $from.parent.isTextblock) {
-    return $from.parent.hasMarkup(nodeType, attrs);
+    return is($from.parent);
   }
   let saw = false;
   let all = true;
   state.doc.nodesBetween(from, selectionEnd(state), (node) => {
     if (!node.isTextblock) return true;
     saw = true;
-    if (!node.hasMarkup(nodeType, attrs)) all = false;
+    if (!is(node)) all = false;
     return false;
   });
   return saw && all;

@@ -517,6 +517,16 @@ mark[data-color="gray"] { background: var(--hl-gray); color: inherit; border-rad
   border-radius: 0;
 }
 
+/* Calculator values: drawn by CSS, so copying the code copies only code. */
+.lua-value {
+  margin-left: var(--pad, 2ch);
+}
+
+.lua-value::after {
+  content: "\2192  " attr(data-value);
+  color: var(--text-muted);
+}
+
 .lua-result {
   padding: 6px 10px;
   border-top: 1px solid var(--border);

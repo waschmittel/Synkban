@@ -34,3 +34,4 @@ validity, margins/page bounds, no empty pages and determinism.
 | `21-custom-label-colors` | Custom pastel, white, yellow, dark blue, crimson, and black label chips with automatic WCAG contrast ink |
 | `22-footnote-edge-cases` | Footnote rules shared with the mirror and editor (ADR-0036): duplicate ids (first definition wins), a non-trailing list (ignored), references in code or a matrix's hidden corner (not numbered) |
 | `23-status-icons` | Icon-code status icons (ADR-0041) from the colour Synkban Icons font in the title, headings, bold/italic text, lists, a table, the checklist and the footer; emoji selectors dropped; next to other emoji |
+| `24-lua-calculator` | Lua calculator mode (ADR-0028): each line's value muted after it in one column, a single expression without an empty-output line, a wrapped line with its long value below it, values with printed output and an error, an outdated block with a value beyond the code (ignored) |

@@ -200,6 +200,28 @@ describe("descriptionLines lua_block", () => {
       "```",
     ]);
   });
+
+  it("appends calculator-mode values to their lines, ignoring lines past the code", () => {
+    const doc = {
+      type: "doc",
+      content: [
+        {
+          type: "lua_block",
+          attrs: {
+            output: "",
+            error: null,
+            ran_hash: "abcd1234",
+            values: [
+              { line: 2, value: "60" },
+              { line: 9, value: "x" },
+            ],
+          },
+          content: [{ type: "text", text: "price = 20\nprice * 3" }],
+        },
+      ],
+    };
+    expect(descriptionLines(JSON.stringify(doc))).toEqual(["```lua", "price = 20", "price * 3  -- → 60", "```"]);
+  });
 });
 
 describe("descriptionLines alert", () => {
