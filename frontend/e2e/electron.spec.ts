@@ -28,16 +28,20 @@ function electronExecutable(): string | null {
   }
   const pnpm = join(__dirname, "..", "..", "electron", "node_modules", ".pnpm");
   if (!existsSync(pnpm)) return null;
-  const dir = readdirSync(pnpm).find((d) => d.startsWith("electron@"));
-  if (!dir) return null;
-  const dist = join(pnpm, dir, "node_modules", "electron", "dist");
-  const candidates =
+  const binary =
     process.platform === "darwin"
-      ? [join(dist, "Electron.app", "Contents", "MacOS", "Electron")]
+      ? join("Electron.app", "Contents", "MacOS", "Electron")
       : process.platform === "win32"
-        ? [join(dist, "electron.exe")]
-        : [join(dist, "electron")];
-  return candidates.find(existsSync) ?? null;
+        ? "electron.exe"
+        : "electron";
+  // Stale versions may linger without a binary: take the newest one that has it.
+  return (
+    readdirSync(pnpm)
+      .filter((d) => d.startsWith("electron@"))
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      .map((d) => join(pnpm, d, "node_modules", "electron", "dist", binary))
+      .find(existsSync) ?? null
+  );
 }
 
 const exe = electronExecutable();
@@ -152,6 +156,27 @@ test.describe("electron desktop shell", () => {
       .toEqual(["https://example.com/"]);
     // …and no child BrowserWindow was spawned (handler returned deny).
     expect(app.windows().length).toBe(windowsBefore);
+  });
+
+  test("spell and grammar checking are off", async () => {
+    app = await electron.launch({
+      executablePath: exe!,
+      args: [
+        join(__dirname, "..", "..", "electron", "main.js"),
+        `--user-data-dir=${mkdtempSync(join(tmpdir(), "synkban-electron-e2e-"))}`,
+      ],
+      env: {
+        ...process.env,
+        DATA_DIR: mkdtempSync(join(tmpdir(), "synkban-electron-e2e-data-")),
+        SYNKBAN_CONFIG_DIR: mkdtempSync(join(tmpdir(), "synkban-electron-e2e-config-")),
+      },
+    });
+    await app.firstWindow();
+    // getLastWebPreferences() doesn't report `spellcheck`; the session is observable.
+    const enabled = await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].webContents.session.isSpellCheckerEnabled(),
+    );
+    expect(enabled).toBe(false);
   });
 
   test("window size and position are restored on relaunch", async () => {

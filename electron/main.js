@@ -188,8 +188,13 @@ async function createWindow() {
       contextIsolation: true,
       sandbox: true,
       preload: path.join(__dirname, 'preload.js'),
+      // No spell/grammar checking: Electron enables it by default with no way
+      // for users to pick the language or turn it off (ADR-0003).
+      spellcheck: false,
     },
   });
+  // Also off for the session, so Linux never downloads Hunspell dictionaries.
+  mainWindow.webContents.session.setSpellCheckerEnabled(false);
 
   if (saved?.maximized) mainWindow.maximize();
   if (saved?.fullScreen) mainWindow.setFullScreen(true);
