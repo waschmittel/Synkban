@@ -216,10 +216,12 @@ test("record demo", async ({ page }) => {
   const luaBlock = page.locator(".editor-wrapper .ProseMirror .lua-block");
   await expect(luaBlock).toBeVisible();
   await luaBlock.scrollIntoViewIfNeeded();
-  await page.keyboard.type("local seats = 8 * 19\nreturn seats * 3", { delay: TYPE_DELAY });
+  await page.keyboard.type("price = 19.99\nseats = 8\nprice * seats\nround(price * seats * 1.19, 2)", {
+    delay: TYPE_DELAY,
+  });
   await pause(page, 350);
   await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(luaBlock.locator(".lua-block-output")).toHaveText("=> 456");
+  await expect(luaBlock.locator(".lua-line-value")).toHaveText(["159.92", "190.3"]);
   await pause(page, 1000);
 
   // Keyboard-first Due Date Picker

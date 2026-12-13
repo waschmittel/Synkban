@@ -540,7 +540,7 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
         ],
       ),
       codeBlock("HOST=127.0.0.1 PORT=8080 DATA_DIR=~/Sync/synkban ./synkban"),
-      ((code: string, output: string) => {
+      ((code: string, values: { line: number; value: string }[]) => {
         let h = 0x811c9dc5;
         for (let i = 0; i < code.length; i++) {
           h ^= code.charCodeAt(i);
@@ -548,12 +548,15 @@ test("generate user-guide screenshots", async ({ page, browser, request }) => {
         }
         return {
           type: "lua_block",
-          attrs: { output, error: null, ran_hash: (h >>> 0).toString(16).padStart(8, "0") },
+          attrs: { output: "", error: null, ran_hash: (h >>> 0).toString(16).padStart(8, "0"), values },
           content: [{ type: "text", text: code }],
         };
       })(
-        'local cards, avg_kb = 120, 4.5\nreturn string.format("%.0f KB", cards * avg_kb)',
-        "=> 540 KB",
+        "local cards, avg_kb = 120, 4.5\ncards * avg_kb\nround(cards * avg_kb / 1024, 2)",
+        [
+          { line: 2, value: "540.0" },
+          { line: 3, value: "0.53" },
+        ],
       ),
     ),
     checklist: [
