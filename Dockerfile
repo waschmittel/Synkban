@@ -22,11 +22,17 @@ COPY --from=frontend-build /app/frontend/src/assets/synkban-icons.ttf /app/front
 COPY --from=frontend-build /app/frontend/dist ./static
 RUN cargo build --release
 
+# The binary alone. CI replaces this stage with release.yml's static musl build
+# (`--build-context synkban-bin=<dir with synkban>`), so the stages above never run there.
+FROM scratch AS synkban-bin
+COPY --from=backend-build /app/backend/target/release/synkban /synkban
+
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
-COPY --from=backend-build /app/backend/target/release/synkban ./synkban
+# --chmod: CI artifacts lose the executable bit.
+COPY --from=synkban-bin --chmod=755 /synkban ./synkban
 COPY LICENSE THIRD-PARTY-NOTICES.md ./
 COPY backend/fonts/licenses ./licenses
 
