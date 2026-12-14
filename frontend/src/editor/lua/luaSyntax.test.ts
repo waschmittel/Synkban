@@ -79,6 +79,36 @@ describe("luaCompletionsAt", () => {
     expect(labels(code)).toEqual(["alpha", "alphabet", "alfa", "alt1", "alt2", "alx", "aly"]);
   });
 
+  it("offers globals assigned without `local`", () => {
+    expect(labels("total = 1\nfunction tally() end\ntot")).toEqual(["total"]);
+    expect(labels("total = 1\ntotal")).toBeUndefined();
+    expect(labels("local ab = 1\nif ab == 2 then abc = 3 end\nab")).toEqual(["ab", "abc"]);
+    expect(labels("t.total = 1\ntot")).toBeUndefined();
+  });
+
+  it("offers fields of tables from constructors, assignments and functions", () => {
+    const code = "t = { name = 1, tags = { a = 1 }, 5; size = 2 }\nt.extra = 3\nfunction t.go() end\nfunction t:run() end\n";
+    expect(labels(code + "t.")).toEqual(["name", "tags", "size", "extra", "go", "run"]);
+    expect(labels(code + "t:r")).toEqual(["run"]);
+    expect(labels(code + "t.tags.")).toEqual(["a"]);
+    expect(labels(code + "t.na")).toEqual(["name"]);
+    expect(labels(code + "x = t.si")).toEqual(["size"]);
+  });
+
+  it("offers fields of local tables and nested assignments", () => {
+    expect(labels("local cfg = {}\ncfg.depth = 1\ncfg.sub = {}\ncfg.sub.leaf = 2\ncfg.")).toEqual(["depth", "sub"]);
+    expect(labels("local cfg = {}\ncfg.sub = {}\ncfg.sub.leaf = 2\ncfg.sub.l")).toEqual(["leaf"]);
+  });
+
+  it("does not offer the field being typed, or fields of unknown tables", () => {
+    expect(labels("t = {}\nt.ab")).toBeUndefined();
+    expect(labels("t = {}\nt.abc = 1\nt.ab")).toEqual(["abc"]);
+    expect(labels("t = { a = 1 }\nu.")).toBeUndefined();
+    expect(labels("t = { a = f(b = 1) }\nt.")).toEqual(["a"]);
+    expect(labels("-- t.x = 1\nt = {}\nt.")).toBeUndefined();
+    expect(labels("t = { a = 1 }\nt.a.b.")).toBeUndefined();
+  });
+
   it("offers builtins and keywords with their kind", () => {
     const res = luaCompletionsAt("pr", 2)!;
     expect(res.items).toEqual([{ label: "print", insert: "print", kind: "builtin", detail: "print(...)" }]);

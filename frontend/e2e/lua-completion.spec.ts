@@ -111,3 +111,20 @@ test("lua completion: docs pane follows the highlight, helpers and keywords docu
   await page.keyboard.press("Escape");
   await expect(ac).toHaveCount(0);
 });
+
+test("lua completion: offers globals and table fields of the block", async ({ page, request }) => {
+  const pm = await openLuaBlock(page, request, "Lua Completion Fields");
+  const ac = page.locator(".lua-autocomplete");
+  const items = ac.locator(".lua-autocomplete-item");
+
+  await page.keyboard.type("config = { depth = 1, label = 'a' }\nconfig.mode = 2\nreturn config.");
+  await expect(items).toHaveText([/depth/, /label/, /mode/]);
+  await page.keyboard.type("la");
+  await expect(items).toHaveText([/label/]);
+  await page.keyboard.press("Tab");
+  await expect(pm.locator(".lua-block")).toContainText("return config.label");
+  await expect(ac).toHaveCount(0);
+
+  await page.keyboard.type(" .. conf");
+  await expect(items).toHaveText([/config/]);
+});

@@ -272,7 +272,55 @@ function extractLocalNames(tokens: LuaToken[], caretOffset?: number): string[] {
       addNameList(j);
     }
   });
+  for (const path of collectAssignments(tokens, caretOffset).keys()) if (!path.includes(".")) names.add(path);
   return [...names];
+}
+
+/// Fields assigned in the code, by owner path: `t = { a = 1 }`, `t.b = 2`,
+/// `function t.f()` and `function t:m()` give `t` → {a, b, f, m}; a plain
+/// assignment (`x = 1`, a global) is listed under its own name with no fields.
+function collectAssignments(tokens: LuaToken[], caretOffset?: number): Map<string, Set<string>> {
+  const toks = tokens.filter((t) => t.type !== "comment");
+  const out = new Map<string, Set<string>>();
+  const isOp = (i: number, text: string) => toks[i]?.type === "op" && toks[i].text === text;
+  const touchesCaret = (t: LuaToken) => caretOffset !== undefined && t.from <= caretOffset && caretOffset <= t.to;
+  const add = (owner: string, tok: LuaToken) => {
+    if (!out.has(owner)) out.set(owner, new Set());
+    if (!touchesCaret(tok)) out.get(owner)!.add(tok.text);
+  };
+  /// Names the fields of the table constructor opening at `open`, nested ones
+  /// too; returns the index after it.
+  const fieldsOf = (open: number, owner: string) => {
+    let depth = 0;
+    for (let i = open; i < toks.length; i++) {
+      const t = toks[i];
+      if (t.type === "op" && "{([".includes(t.text)) depth++;
+      else if (t.type === "op" && "})]".includes(t.text) && --depth === 0) return i + 1;
+      else if (depth === 1 && t.type === "ident" && isOp(i + 1, "=") && ["{", ",", ";"].includes(toks[i - 1]?.text)) {
+        add(owner, t);
+        if (isOp(i + 2, "{")) i = fieldsOf(i + 2, `${owner}.${t.text}`) - 1;
+      }
+    }
+    return toks.length;
+  };
+  for (let i = 0; i < toks.length; i++) {
+    const isFn = toks[i].type === "keyword" && toks[i].text === "function";
+    const start = isFn ? i + 1 : i;
+    if (toks[start]?.type !== "ident" || isOp(start - 1, ".") || isOp(start - 1, ":")) continue;
+    const path = [toks[start]];
+    let j = start + 1;
+    while ((isOp(j, ".") || (isFn && isOp(j, ":"))) && toks[j + 1]?.type === "ident") {
+      path.push(toks[j + 1]);
+      j += 2;
+    }
+    if (!isFn && !isOp(j, "=")) continue;
+    if (path.length === 1 && touchesCaret(path[0])) continue;
+    const full = path.map((t) => t.text).join(".");
+    if (!out.has(full)) out.set(full, new Set());
+    if (path.length > 1) add(path.slice(0, -1).map((t) => t.text).join("."), path[path.length - 1]);
+    if (!isFn && isOp(j + 1, "{")) fieldsOf(j + 1, full);
+  }
+  return out;
 }
 
 function insideCommentOrString(tokens: LuaToken[], offset: number): boolean {
@@ -339,6 +387,17 @@ export function luaCompletionsAt(
   const before = code.slice(0, offset);
   const memberMatch = before.match(/(?:^|[^A-Za-z0-9_.])(math|string|table|utf8|os)\.([A-Za-z_]\w*)?$/);
   if (memberMatch) return stdlibMemberCompletions(memberMatch[1], memberMatch[2] ?? "", offset, explicit);
+
+  const fieldMatch = before.match(/(?:^|[^A-Za-z0-9_.:])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)[.:]([A-Za-z_]\w*)?$/);
+  if (fieldMatch) {
+    const prefix = fieldMatch[2] ?? "";
+    const low = prefix.toLowerCase();
+    const fields = collectAssignments(tokens, offset).get(fieldMatch[1]);
+    const items: LuaCompletionItem[] = [...(fields ?? [])]
+      .filter((f) => f.toLowerCase().startsWith(low))
+      .map((f) => ({ label: f, insert: f, kind: "local" }));
+    return completionResult(items, prefix, offset, explicit);
+  }
 
   const prefix = before.match(/([A-Za-z_]\w*)$/)?.[1] ?? (explicit ? "" : null);
   if (prefix === null) return null;
