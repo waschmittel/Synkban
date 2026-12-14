@@ -128,3 +128,31 @@ test("lua completion: offers globals and table fields of the block", async ({ pa
   await page.keyboard.type(" .. conf");
   await expect(items).toHaveText([/config/]);
 });
+
+for (const placement of ["below", "above"] as const) {
+  test(`lua completion: the list stays put while docs change, ${placement} the caret`, async ({ page, request }) => {
+    await openLuaBlock(page, request, `Lua Completion Stable ${placement}`);
+    const ac = page.locator(".lua-autocomplete");
+    const list = ac.locator(".lua-autocomplete-list");
+    const items = ac.locator(".lua-autocomplete-item");
+
+    // Above: a short viewport leaves no room below the caret, so the popup flips.
+    if (placement === "above") await page.setViewportSize({ width: 1280, height: 420 });
+    await page.keyboard.type("return string.");
+    await expect(items.nth(1)).toBeVisible();
+    const caret = await page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().top);
+    const box = await ac.boundingBox();
+    expect(box!.y < caret).toBe(placement === "above");
+
+    const first = await list.boundingBox();
+    const heights = new Set<number>();
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press("ArrowDown");
+      const now = await list.boundingBox();
+      expect([now!.x, now!.y]).toEqual([first!.x, first!.y]);
+      heights.add((await ac.boundingBox())!.height);
+    }
+    // Docs of any length: the popup keeps one height.
+    expect(heights.size).toBe(1);
+  });
+}

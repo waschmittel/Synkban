@@ -28,6 +28,7 @@ export function showPopoverSafe(el: HTMLElement): void {
 
 /// Calls `hidePopover()` when supported and currently open (safe in jsdom).
 export function hidePopoverSafe(el: HTMLElement): void {
+  sides.delete(el);
   if (typeof el.hidePopover !== "function") return;
   try {
     if (el.matches(":popover-open")) el.hidePopover();
@@ -36,10 +37,16 @@ export function hidePopoverSafe(el: HTMLElement): void {
   }
 }
 
+/// The side each popup opened on; kept while open so content changes (docs
+/// of varying length) never flip it. Cleared by `hidePopoverSafe`.
+const sides = new WeakMap<HTMLElement, "below" | "above">();
+
 /// Positions a `position: fixed` floating element relative to `anchor`,
 /// clamped to the viewport: prefers below, flips above when taller than the
 /// space below, and scrolls inside `maxHeight` on the roomier side when
-/// taller than both.
+/// taller than both. The edge next to the anchor is pinned (`top` below,
+/// `bottom` above), so a height change only moves the far edge, and the side
+/// chosen first is kept while it has room for `minHeight`.
 export function positionFloating(
   el: HTMLElement,
   anchor: AnchorTarget,
@@ -58,22 +65,23 @@ export function positionFloating(
   const below = rect.bottom + gap;
   const spaceBelow = window.innerHeight - margin - below;
   const spaceAbove = rect.top - gap - margin;
+  const room = { below: spaceBelow, above: spaceAbove };
 
-  let top: number;
-  if (r.height <= spaceBelow) {
-    top = below;
-  } else if (r.height <= spaceAbove) {
-    top = rect.top - r.height - gap;
-  } else if (spaceBelow >= spaceAbove) {
-    top = below;
-    el.style.maxHeight = `${Math.max(minHeight, spaceBelow)}px`;
-  } else {
-    top = margin;
-    el.style.maxHeight = `${Math.max(minHeight, spaceAbove)}px`;
+  let side = sides.get(el);
+  if (!side || room[side] < Math.min(r.height, minHeight)) {
+    side = r.height <= spaceBelow ? "below" : r.height <= spaceAbove ? "above" : spaceBelow >= spaceAbove ? "below" : "above";
+    sides.set(el, side);
   }
+  if (r.height > room[side]) el.style.maxHeight = `${Math.max(minHeight, room[side])}px`;
 
   el.style.left = `${left}px`;
-  el.style.top = `${top}px`;
+  if (side === "below") {
+    el.style.top = `${below}px`;
+    el.style.bottom = "auto";
+  } else {
+    el.style.top = "auto";
+    el.style.bottom = `${window.innerHeight - rect.top + gap}px`;
+  }
 }
 
 export interface FloatingPopupOptions extends PositionOptions {

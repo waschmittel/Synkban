@@ -3361,6 +3361,9 @@ html.theme-dark .modal-history-btn:hover {
 
 .lua-ac-doc {
   flex: none;
+  /* Constant height: docs of any length never resize the popup. */
+  height: 104px;
+  overflow-y: auto;
   margin-top: 4px;
   padding: 6px 8px 4px;
   border-top: 1px solid var(--color-border);

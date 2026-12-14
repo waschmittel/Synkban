@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { openFloatingPopup, positionFloating } from "./floatingPopup";
+import { hidePopoverSafe, openFloatingPopup, positionFloating } from "./floatingPopup";
 import { registerOverlay } from "./overlayLayers";
 
 function mockRect(el: HTMLElement, rect: Partial<DOMRect>) {
@@ -38,7 +38,9 @@ describe("positionFloating", () => {
     const el = document.createElement("div");
     mockRect(el, { width: 180, height: 200 });
     positionFloating(el, () => ({ left: 100, top: 450, bottom: 480 }));
-    expect(el.style.top).toBe("244px");
+    // Pinned by its bottom edge: 600 - 450 + 6.
+    expect(el.style.bottom).toBe("156px");
+    expect(el.style.top).toBe("auto");
     expect(el.style.maxHeight).toBe("");
   });
 
@@ -50,6 +52,39 @@ describe("positionFloating", () => {
     // Below: 300 - 8 - 126 = 166; Above: 90 - 6 - 8 = 76 → stays below with maxHeight
     expect(el.style.top).toBe("126px");
     expect(el.style.maxHeight).toBe("166px");
+  });
+
+  it("keeps its side and pinned edge when the height changes", () => {
+    const el = document.createElement("div");
+    const anchor = () => ({ left: 100, top: 450, bottom: 480 });
+    mockRect(el, { width: 180, height: 200 });
+    positionFloating(el, anchor);
+    expect(el.style.bottom).toBe("156px");
+    // Shorter now fits below, but it stays above with the same edge.
+    mockRect(el, { width: 180, height: 60 });
+    positionFloating(el, anchor);
+    expect(el.style.bottom).toBe("156px");
+    // Below stays below when growing, with the same top.
+    const el2 = document.createElement("div");
+    const anchor2 = () => ({ left: 100, top: 80, bottom: 110 });
+    mockRect(el2, { width: 180, height: 60 });
+    positionFloating(el2, anchor2);
+    mockRect(el2, { width: 180, height: 500 });
+    positionFloating(el2, anchor2);
+    expect(el2.style.top).toBe("116px");
+    expect(el2.style.maxHeight).toBe("476px");
+  });
+
+  it("re-chooses the side after hiding, or when the kept side has no room", () => {
+    const el = document.createElement("div");
+    mockRect(el, { width: 180, height: 200 });
+    positionFloating(el, () => ({ left: 100, top: 450, bottom: 480 }));
+    hidePopoverSafe(el);
+    positionFloating(el, () => ({ left: 100, top: 80, bottom: 110 }));
+    expect(el.style.top).toBe("116px");
+    // Anchor moved to the bottom edge: below has < minHeight, so it flips.
+    positionFloating(el, () => ({ left: 100, top: 520, bottom: 550 }));
+    expect(el.style.bottom).toBe("86px");
   });
 
   it("clamps horizontally within viewport margins", () => {
